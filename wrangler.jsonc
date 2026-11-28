@@ -4,6 +4,7 @@
   "account_id": "ab8ac7142cabc51b891e1a119a2a2710",
   "main": "./worker/index.ts",
   "compatibility_date": "2026-09-13",
+  "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true
   },

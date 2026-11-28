@@ -27,6 +27,14 @@ export const saveDraft = (booking: BookingInput, key: string, existing?: { id: s
   });
 export const deleteDraft = (draft: SavedDraft) => jsonRequest<void>(`/api/drafts/${encodeURIComponent(draft.id)}`, { method: "DELETE", headers: { "If-Match": String(draft.version) } });
 
+export type CustomerAccount = { email: string };
+export const getCustomerSession = () => jsonRequest<{ account: CustomerAccount | null }>("/api/customer/session");
+export const signInCustomer = (email: string, password: string) =>
+  jsonRequest<{ account: CustomerAccount }>("/api/customer/login", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }),
+  });
+export const signOutCustomer = () => jsonRequest<void>("/api/customer/logout", { method: "POST" });
+
 type QuoteResponse = {
   quote: QuoteEstimate;
 };

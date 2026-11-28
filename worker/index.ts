@@ -3,6 +3,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { quoteRequestSchema } from "../shared/pricing";
 import { configuredSettings, publishedConfigs, configuredVehicles, publishedRouteQuote, publishedVehicleReferences, quoteWithConfig } from "./public-config";
 import { drafts, expireDrafts, type DraftBindings } from "./drafts";
+import { customerAuth, expireCustomerAuth } from "./customer-auth";
 
 type Bindings = DraftBindings;
 
@@ -10,6 +11,7 @@ const app = new Hono<{ Bindings: Bindings }>();
 
 app.use("/api/*", secureHeaders());
 app.route("/api/drafts", drafts);
+app.route("/api/customer", customerAuth);
 
 app.get("/api/health", async (context) => {
   if (context.env.DB) await context.env.DB.prepare("SELECT 1 FROM visitor_sessions LIMIT 1").all();
@@ -72,4 +74,10 @@ app.onError((error, context) => {
 });
 
 export { app };
-export default { fetch: app.fetch, scheduled: (_event: ScheduledController, env: Bindings, ctx: ExecutionContext) => ctx.waitUntil(expireDrafts(env)) };
+export default {
+  fetch: app.fetch,
+  scheduled: (_event: ScheduledController, env: Bindings, ctx: ExecutionContext) => {
+    ctx.waitUntil(expireDrafts(env));
+    ctx.waitUntil(expireCustomerAuth(env));
+  },
+};
