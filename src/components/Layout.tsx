@@ -4,10 +4,12 @@ import { useLanguage } from "../lib/i18n";
 import { ArrowIcon, CloseIcon, MenuIcon } from "./Icons";
 import { useSettings } from "../lib/settings";
 import { Logo } from "./Logo";
+import { useCustomerSession } from "../lib/customer-session";
 
 export function Layout({ children }: { children: ReactNode }) {
   const { language, setLanguage, t } = useLanguage();
   const {site}=useSettings();
+  const signedIn = useCustomerSession().status === "signed-in";
   useEffect(()=>{document.title=`${site.name} · ${language==="zh"?"运输服务":"Delivery services"}`;},[site.name,language]);
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
@@ -43,7 +45,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <span>/</span>
               <button className={language === "zh" ? "selected" : ""} onClick={() => setLanguage("zh")}>中文</button>
             </div>
-            <Link to="/login" className="text-link header-login">{t.nav.login}</Link>
+            <Link to={signedIn ? "/account" : "/login"} className="text-link header-login">{signedIn ? (language === "zh" ? "客户中心" : "Customer centre") : t.nav.login}</Link>
             <Link to="/book" className="button button--small">
               {t.nav.book}<ArrowIcon size={16} />
             </Link>

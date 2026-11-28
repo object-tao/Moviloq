@@ -57,6 +57,7 @@ function navigation(v: View, section: string) {
   const entry = ([id, url, name]: Item) => `<a href="${h(url)}"${id === section ? ' aria-current="page"' : ""}><span class="nav-dot" aria-hidden="true"></span>${h(t(v, name))}</a>`;
   const group = (id: string, name: Label, children: Item[]) => `<details class="nav-group${children.some(([child]) => child === section) ? " current-group" : ""}" data-menu="${id}" open><summary><span class="nav-dot" aria-hidden="true"></span>${h(t(v, name))}</summary><div class="nav-children">${children.map(entry).join("")}</div></details>`;
   const groups = [entry(["home", "/", ["工作台", "Overview"]])];
+  if (can(v.role, "transport:manage")) groups.push(entry(["transport-requests", "/ops/transport-requests", ["运输需求", "Transport requests"]]));
   if (can(v.role, "resources:read")) {
     groups.push(group("fleet", ["合作车队", "Partner fleets"], [["fleet", "/ops/resources/fleet", labels["fleet-list"]]]),
       group("driver", ["司机管理", "Driver management"], [["driver", "/ops/resources/driver", labels["driver-list"]]]),

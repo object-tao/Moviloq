@@ -6,10 +6,10 @@ export const resourceKinds = ["fleet", "driver", "vehicle"] as const;
 export type ResourceKind = typeof resourceKinds[number];
 export const roles = ["owner", "operations", "reviewer"] as const;
 export type Role = typeof roles[number];
-export type Permission = "resources:read" | "resources:write" | "review:write" | "config:read" | "config:write" | "config:publish" | "staff:write" | "audit:read";
+export type Permission = "resources:read" | "resources:write" | "review:write" | "config:read" | "config:write" | "config:publish" | "staff:write" | "audit:read" | "transport:manage";
 const permissions: Record<Role, Permission[]> = {
-  owner: ["resources:read", "resources:write", "review:write", "config:read", "config:write", "config:publish", "staff:write", "audit:read"],
-  operations: ["resources:read", "resources:write", "config:read", "config:write"],
+  owner: ["resources:read", "resources:write", "review:write", "config:read", "config:write", "config:publish", "staff:write", "audit:read", "transport:manage"],
+  operations: ["resources:read", "resources:write", "config:read", "config:write", "transport:manage"],
   reviewer: ["resources:read", "review:write"],
 };
 export function permissionsFor(role: Role) { return permissions[role] ?? []; }

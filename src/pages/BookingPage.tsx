@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { blankBooking, blankStop, createBookingSchema, quoteInput, validSchedule, type BookingInput, type BookingStop } from "../../shared/booking";
 import { vehicles, type QuoteEstimate, type VehicleReference } from "../../shared/pricing";
 import { bookingCountry } from "../../shared/locations";
@@ -8,6 +8,8 @@ import { ApiError, getDraft, getVehicleCatalog, requestQuote, saveDraft } from "
 import { bookingCopy, bookingError } from "../lib/booking-copy";
 import { formatCurrency } from "../lib/format";
 import { useLanguage } from "../lib/i18n";
+import type { CustomerAddress } from "../../shared/customer-workspace";
+import { accountApi, accountDraft, calculateAccountQuote, storeAccountDraft, submitCustomerRequest } from "../lib/customer-api";
 
 import { useSettings } from "../lib/settings";
 
@@ -21,18 +23,19 @@ const vehicleNames = {
   "heavy-flatbed-17m-5-axle": ["17 m flatbed · 5 axles", "17米平板车5轴"], "heavy-flatbed-17m-6-axle": ["17 m flatbed · 6 axles", "17米平板车6轴"]
 } as const;
 
-export function BookingPage() {
+export function BookingPage({ account = false }: { account?: boolean }) {
   const { language } = useLanguage();
   const {countries,parameters,ready:settingsReady,failed:settingsFailed}=useSettings();
   const t = bookingCopy(language);
   const zh = language === "zh";
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const draftId = params.get("draft");
   const [booking, setBooking] = useState<BookingInput>(blankBooking);
   const [estimate, setEstimate] = useState<QuoteEstimate | null>(null);
   const [existing, setExisting] = useState<{ id: string; version: number }>();
   const [reference, setReference] = useState("");
-  const [busy, setBusy] = useState<"quote" | "save" | null>(null);
+  const [busy, setBusy] = useState<"quote" | "save" | "request" | null>(null);
   const [loadingDraft, setLoadingDraft] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -41,20 +44,33 @@ export function BookingPage() {
   const [catalog, setCatalog] = useState(vehicles);
   const [referenceCatalog, setReferenceCatalog] = useState<VehicleReference[]>([]);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [quoteId, setQuoteId] = useState<string>();
+  const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [addressError, setAddressError] = useState(false);
+  const [confirmRequest, setConfirmRequest] = useState(false);
+  useEffect(() => {
+    if (!account) return;
+    let active = true;
+    accountApi<{ addresses: CustomerAddress[] }>("/addresses")
+      .then(result => { if (active) setAddresses(result.addresses); })
+      .catch(() => { if (active) setAddressError(true); });
+    return () => { active = false; };
+  }, [account]);
   useEffect(() => {
     let active = true;
     getVehicleCatalog().then(result => { if (active) { setCatalog(Object.fromEntries(result.vehicles.map(vehicle => [vehicle.id, vehicle])) as typeof vehicles); setReferenceCatalog(result.references ?? []); setCatalogReady(true); } }).catch(() => { if (active) setError(t.failed); });
     return () => { active = false; };
   }, []);
   const idempotency = useRef(crypto.randomUUID());
+  const submissionKey = useRef(crypto.randomUUID());
   const [clock, setClock] = useState(Date.now());
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 15000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
     let active = true;
-    setError(""); setLoadError("");
+    setError(""); setLoadError(""); setQuoteId(undefined); setConfirmRequest(false);
     if (!draftId) { setBooking(blankBooking()); setExisting(undefined); setReference(""); setEstimate(null); setConsent(false); setSaved(false); setLoadingDraft(false); return; }
     setLoadingDraft(true);
-    getDraft(draftId).then(({ draft }) => {
+    (account ? accountDraft(draftId) : getDraft(draftId)).then(({ draft }) => {
       if (!active) return;
       setBooking(draft.booking); setExisting({ id: draft.id, version: draft.version }); setReference(draft.reference);
       setEstimate(draft.estimate); setConsent(true);
@@ -62,10 +78,11 @@ export function BookingPage() {
       .finally(() => { if (active) setLoadingDraft(false); });
     return () => { active = false; };
     // Language changes should not reload and discard unsaved input.
-  }, [draftId]);
+  }, [draftId, account]);
 
   function change(next: BookingInput) {
-    setBooking(next); setEstimate(null); setError(""); setSaved(false); idempotency.current = crypto.randomUUID();
+    setBooking(next); setEstimate(null); setQuoteId(undefined); setConfirmRequest(false);
+    setError(""); setSaved(false); idempotency.current = crypto.randomUUID(); submissionKey.current = crypto.randomUUID();
   }
   function updateStop(index: number, stop: BookingStop) {
     if (index === -1) change({ ...booking, pickup: stop });
@@ -90,21 +107,45 @@ export function BookingPage() {
   async function calculate(event: FormEvent) {
     event.preventDefault(); const input = validate(); if (!input) return;
     setBusy("quote"); setError(""); setSaved(false);
-    try { setEstimate(await requestQuote(quoteInput(input))); setClock(Date.now()); }
+    try {
+      if (account) {
+        const { quote } = await calculateAccountQuote(input);
+        setQuoteId(quote.id);
+        setEstimate(quote.estimate);
+      } else {
+        setEstimate(await requestQuote(quoteInput(input)));
+      }
+      setClock(Date.now());
+    }
     catch (caught) { setError(bookingError(caught instanceof ApiError ? caught.code : "REQUEST_FAILED",language,parameters)); }
     finally { setBusy(null); }
   }
   async function save() {
-    const input = validate(); if (!input) return;
-    if (!consent) { setError(t.consentRequired); return; }
-    if (!estimate || Date.parse(estimate.expiresAt) <= Date.now()) { setEstimate(null); setError(t.stale); return; }
+    const input = account ? booking : validate();
+    if (!input) return;
+    if (!account && !consent) { setError(t.consentRequired); return; }
+    if (!account && (!estimate || Date.parse(estimate.expiresAt) <= Date.now())) { setEstimate(null); setError(t.stale); return; }
     setBusy("save"); setError("");
     try {
-      const { draft } = await saveDraft(input, idempotency.current, existing);
+      const { draft } = account ? await storeAccountDraft(input, quoteId, idempotency.current, existing)
+        : await saveDraft(input, idempotency.current, existing);
       setExisting({ id: draft.id, version: draft.version }); setReference(draft.reference); setEstimate(draft.estimate); setSaved(true);
       if (!draftId) setParams({ draft: draft.id }, { replace: true });
     } catch (caught) { setError(bookingError(caught instanceof ApiError ? caught.code : "REQUEST_FAILED", language,parameters)); }
     finally { setBusy(null); }
+  }
+
+  async function sendRequest() {
+    const input = validate();
+    if (!input) { setConfirmRequest(false); return; }
+    if (!confirmRequest) { setConfirmRequest(true); return; }
+    setBusy("request"); setError("");
+    try {
+      const { request } = await submitCustomerRequest(input, quoteId, submissionKey.current, existing?.id);
+      navigate(`/account/requests/${request.id}`);
+    } catch (caught) {
+      setError(bookingError(caught instanceof ApiError ? caught.code : "REQUEST_FAILED", language, parameters));
+    } finally { setBusy(null); }
   }
 
   function stopFields(stop: BookingStop, index: number) {
@@ -115,6 +156,14 @@ export function BookingPage() {
       <div className="stop-card-heading"><strong><span className={pickup ? "stop-marker" : "stop-marker stop-marker--orange"}>{pickup ? "A" : index + 1}</span>{pickup ? t.pickup : `${t.dropoff} ${index + 1}`}</strong>
         {!pickup && booking.dropoffs.length > 1 && <div className="stop-controls"><button type="button" className="inline-button" disabled={index === 0} onClick={() => moveStop(index, -1)} aria-label={`${t.up} ${index + 1}`}>↑</button><button type="button" className="inline-button" disabled={index === booking.dropoffs.length - 1} onClick={() => moveStop(index, 1)} aria-label={`${t.down} ${index + 1}`}>↓</button><button type="button" className="inline-button danger" onClick={() => change({ ...booking, dropoffs: booking.dropoffs.filter((_, i) => i !== index) })}>{t.remove}</button></div>}
       </div>
+      {account && addresses.length > 0 && <label>{zh ? "从地址簿选择" : "Choose a saved address"}
+        <select value="" onChange={event => {
+          const address = addresses.find(item => item.id === event.target.value);
+          if (address) updateStop(index, { ...address.stop });
+        }}>
+          <option value="">{zh ? "选择地址" : "Select an address"}</option>
+          {addresses.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select></label>}
       <div className="two-column-fields stop-location-fields">
         <div><label htmlFor={`${fieldId}-country`}>{t.country}</label><select id={`${fieldId}-country`} required value={stop.countryCode} onChange={(e) => updateStop(index, { ...stop, countryCode: e.target.value, city: "" })}>
           <option value="">{t.selectCountry}</option>{countries.filter(item=>item.enabled!==false || item.code===stop.countryCode).map(item => <option key={item.code} value={item.code} disabled={item.enabled===false}>{item[language]}{item.enabled===false?(zh?"（已停用）":" (disabled)"):""}</option>)}
@@ -129,13 +178,16 @@ export function BookingPage() {
   }
   const scheduledLocal = booking.scheduledAt ? new Date(Date.parse(booking.scheduledAt) - new Date(booking.scheduledAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
   const expired = estimate ? Date.parse(estimate.expiresAt) <= clock : false;
+  const draftPath = account ? "/account/drafts" : "/drafts";
+  const workspaceError = error && account && error === bookingError("AUTHENTICATION_REQUIRED", language, parameters);
   return <section className="booking-page">
-    <div className="container booking-heading"><span className="kicker">Moviloq / {reference || t.newDraft}</span><h1>{t.title}</h1><p>{t.subtitle}</p><Link className="text-cta" to="/drafts">{t.drafts}<ArrowIcon /></Link></div>
-    {loadingDraft ? <div className="container" role="status">{t.loadingDraft}</div> : loadError ? <div className="container form-alert" role="alert">{loadError} <Link to="/drafts">{t.drafts}</Link></div> : <div className="container booking-layout">
+    <div className="container booking-heading"><span className="kicker">Moviloq / {reference || t.newDraft}</span><h1>{account ? (zh ? "新建询价" : "New enquiry") : t.title}</h1><p>{t.subtitle}</p><Link className="text-cta" to={draftPath}>{t.drafts}<ArrowIcon /></Link></div>
+    {loadingDraft ? <div className="container" role="status">{t.loadingDraft}</div> : loadError ? <div className="container form-alert" role="alert">{loadError} <Link to={draftPath}>{t.drafts}</Link></div> : <div className="container booking-layout">
       <form className="booking-form booking-form--details" onSubmit={calculate}>
         <fieldset className="booking-fields" disabled={busy !== null || !settingsReady || !catalogReady}>
           <section className="form-section"><div className="form-section__heading"><span>1</span><div><h2>{t.route}</h2><p>{zh ? `一个提货点，最多 ${parameters.maxDropoffs} 个送达点` : `One pickup. Up to ${parameters.maxDropoffs} drop-offs.`}</p></div></div>
             <p className="field-note location-note">{t.locationNote}</p>
+            {addressError && <p className="form-alert" role="status">{zh ? "地址簿暂时无法读取，可以手动填写。" : "The address book is unavailable. You can enter an address manually."}</p>}
             {[booking.pickup, ...booking.dropoffs].some(stop => stop.address && (!stop.countryCode || !stop.city)) && <p className="form-alert" role="status">{t.legacyLocation}</p>}
             {stopFields(booking.pickup, -1)}{booking.dropoffs.map((stop, index) => stopFields(stop, index))}
             <button className="button button--ghost button--small add-stop" type="button" disabled={booking.dropoffs.length >= parameters.maxDropoffs} onClick={() => change({ ...booking, dropoffs: [...booking.dropoffs, blankStop()] })}>+ {t.addStop}</button>
@@ -161,16 +213,26 @@ export function BookingPage() {
           <button className="button quote-submit" type="submit">{busy === "quote" ? t.calculating : t.calculate}<ArrowIcon /></button>
         </fieldset>
         {!settingsReady && <p className="form-alert" role="status">{settingsFailed?(zh?"系统设置加载失败，请刷新后重试。":"Settings could not load. Please refresh."):(zh?"正在加载系统设置…":"Loading system settings…")}</p>}
-        {error && <p className="form-alert" role="alert">{error}</p>}
+        {error && <p className="form-alert" role="alert">{error} {workspaceError && <a href="/login">{zh ? "重新登录" : "Sign in"}</a>}</p>}
         {saved && <p className="form-success" role="status">{t.saved}</p>}
       </form>
       <aside className="quote-panel" aria-live="polite"><div className="quote-panel__head"><strong>{t.current}</strong><span className="estimate-badge">{t.draftLabel}</span></div>
         {estimate ? <>{estimate.pricingStatus==="test-placeholder"&&<p className="form-alert test-price-alert" role="status"><strong>{t.testPrice}</strong><br />{t.testPriceNote}</p>}{estimate.pricingStatus==="confirmed-route"&&<p className="form-success" role="status"><strong>{t.confirmedRoute}</strong><br />{t.confirmedRouteNote}</p>}<div className="quote-total"><strong>{formatCurrency(estimate.total,estimate.currency,language)}</strong><span>{estimate.quoteMode==="fixed-route"?(zh?"USD 客户最终线路总价":"USD customer-final route total"):(zh?"含工程估算税额":"Includes estimated tax")}</span></div><p className="field-note">{zh ? "价格版本" : "Pricing version"}: {estimate.pricingVersion ?? "engineering-2026-09"}</p><div className="quote-route"><TruckIcon /><div><strong>{(zh?catalog[booking.vehicleId]?.nameZh:catalog[booking.vehicleId]?.nameEn)||vehicleNames[booking.vehicleId][zh ? 1 : 0]}</strong><span>{booking.distanceKm} km · {booking.dropoffs.length} {t.dropoff}</span></div></div>
           {estimate.quoteMode==="fixed-route"?<dl className="breakdown"><div className="breakdown-subtotal"><dt>{t.confirmedRoute}</dt><dd>{formatCurrency(estimate.total,estimate.currency,language)}</dd></div></dl>:<dl className="breakdown">{([['base', t.base], ['distance', t.mileage], ['stops', t.stops], ['services', t.services], ['priority', t.priorityFee]] as const).filter(([key]) => estimate.breakdown[key] > 0).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{formatCurrency(estimate.breakdown[key],estimate.currency,language)}</dd></div>)}<div className="breakdown-subtotal"><dt>{t.net}</dt><dd>{formatCurrency(estimate.net,estimate.currency,language)}</dd></div><div><dt>{zh ? "估算税额" : "Estimated tax"} ({Math.round(estimate.vatRate * 10000) / 100}%)</dt><dd>{formatCurrency(estimate.vat,estimate.currency,language)}</dd></div></dl>}
           {expired ? <p className="form-alert">{t.stale}</p> : <p className="field-note">{zh?`本次估价有效期 ${estimate.validForMinutes} 分钟，保存时会重新计算；并非正式订单。`:`This estimate is valid for ${estimate.validForMinutes} minutes and recalculated on saving. Not a confirmed order.`}</p>}
-          <label className="simple-check consent-check"><input type="checkbox" checked={consent} disabled={busy !== null} onChange={(e) => setConsent(e.target.checked)} /><span>{t.consent} <Link to="/legal/drafts" target="_blank" rel="noreferrer">{t.privacy}</Link></span></label>
-          <button type="button" className="button button--full" disabled={busy !== null || expired || !consent} onClick={() => void save()}>{busy === "save" ? t.saving : t.save}</button>
+          {!account && <>
+            <label className="simple-check consent-check"><input type="checkbox" checked={consent} disabled={busy !== null} onChange={(e) => setConsent(e.target.checked)} /><span>{t.consent} <Link to="/legal/drafts" target="_blank" rel="noreferrer">{t.privacy}</Link></span></label>
+            <button type="button" className="button button--full" disabled={busy !== null || expired || !consent} onClick={() => void save()}>{busy === "save" ? t.saving : t.save}</button>
+          </>}
         </> : <div className="quote-empty"><div className="quote-empty__icon"><TruckIcon size={34} /></div><h3>{t.empty}</h3><p>{t.emptyText}</p></div>}
+        {account && <div className="customer-booking-actions">
+          <button type="button" className="button button--ghost button--full" disabled={busy !== null} onClick={() => void save()}>{busy === "save" ? t.saving : t.save}</button>
+          {confirmRequest && <p className="field-note" role="status">{zh ? "提交后，运营团队会查看这次运输的路线、货物和联系资料。你可在「运输需求」里查看回复。" : "Operations will review the route, cargo and contact details. Replies appear under Transport requests."}</p>}
+          <button type="button" className="button button--full" disabled={busy !== null} onClick={() => void sendRequest()}>
+            {confirmRequest ? (zh ? "确认提交给运营" : "Confirm and send to operations") : (zh ? "提交运输需求" : "Submit transport request")}
+          </button>
+          {confirmRequest && <button type="button" className="customer-text-button" disabled={busy !== null} onClick={() => setConfirmRequest(false)}>{zh ? "取消提交" : "Cancel submission"}</button>}
+        </div>}
         <p className="quote-disclaimer">{estimate?.quoteMode==="fixed-route"?t.confirmedRouteNote:t.note}</p>
       </aside>
     </div>}

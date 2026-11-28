@@ -4,6 +4,7 @@ import { quoteRequestSchema } from "../shared/pricing";
 import { configuredSettings, publishedConfigs, configuredVehicles, publishedRouteQuote, publishedVehicleReferences, quoteWithConfig } from "./public-config";
 import { drafts, expireDrafts, type DraftBindings } from "./drafts";
 import { customerAuth, expireCustomerAuth } from "./customer-auth";
+import { customerWorkspace } from "./customer-workspace";
 
 type Bindings = DraftBindings;
 
@@ -12,6 +13,7 @@ const app = new Hono<{ Bindings: Bindings }>();
 app.use("/api/*", secureHeaders());
 app.route("/api/drafts", drafts);
 app.route("/api/customer", customerAuth);
+app.route("/api/account", customerWorkspace);
 
 app.get("/api/health", async (context) => {
   if (context.env.DB) await context.env.DB.prepare("SELECT 1 FROM visitor_sessions LIMIT 1").all();

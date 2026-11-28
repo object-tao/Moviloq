@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getCookie, setCookie } from "hono/cookie";
+import { setCookie } from "hono/cookie";
+import { parse } from "hono/utils/cookie";
 import { z } from "zod";
 import { createBookingSchema, quoteInput, restoreBookingLocations, validSchedule, type SavedDraft } from "../shared/booking";
 import { configuredSettings, publishedConfigs, configuredVehicles, publishedRouteQuote, quoteWithConfig } from "./public-config";
@@ -21,6 +22,16 @@ function cookieName(c: Context<DraftEnv>) {
   return new URL(c.req.url).protocol === "https:" ? "__Host-moviloq-workspace" : "moviloq-workspace";
 }
 
+export async function visitorWorkspace(db: D1Database, request: Request) {
+  const name = new URL(request.url).protocol === "https:" ? "__Host-moviloq-workspace" : "moviloq-workspace";
+  const raw = parse(request.headers.get("Cookie") ?? "", name)[name];
+  if (!raw || !/^[a-f0-9]{64}$/.test(raw)) return null;
+  const hash = await sha256(raw);
+  const session = await db.prepare("SELECT expires_at FROM visitor_sessions WHERE token_hash = ? AND expires_at > ?")
+    .bind(hash, new Date().toISOString()).first<{ expires_at: string }>();
+  return session ? { hash, expiresAt: session.expires_at } : null;
+}
+
 function serialize(row: DraftRow, expiresAt: string): SavedDraft {
   return {
     id: row.id, reference: row.reference, version: row.version,
@@ -38,14 +49,9 @@ drafts.use("*", async (c, next) => {
     if (c.req.header("Origin") !== new URL(c.req.url).origin) return c.json({ error: "ORIGIN_REJECTED" }, 403);
     if (c.req.method !== "DELETE" && !c.req.header("Content-Type")?.startsWith("application/json")) return c.json({ error: "JSON_REQUIRED" }, 415);
   }
-  const token = getCookie(c, cookieName(c));
-  let sessionHash: string | null = null;
-  let expiresAt: string | null = null;
-  if (token && /^[a-f0-9]{64}$/.test(token)) {
-    const hash = await sha256(token);
-    const session = await c.env.DB.prepare("SELECT expires_at FROM visitor_sessions WHERE token_hash = ? AND expires_at > ?").bind(hash, new Date().toISOString()).first<{ expires_at: string }>();
-    if (session) { sessionHash = hash; expiresAt = session.expires_at; }
-  }
+  const workspace = await visitorWorkspace(c.env.DB, c.req.raw);
+  const sessionHash = workspace?.hash ?? null;
+  const expiresAt = workspace?.expiresAt ?? null;
   c.set("sessionHash", sessionHash);
   c.set("expiresAt", expiresAt);
   if (c.env.DRAFT_LIMITER) {

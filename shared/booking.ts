@@ -3,7 +3,7 @@ import { vehicles, vehicleIds, type QuoteEstimate, type QuoteRequest } from "./p
 import { defaultParameters, type BookingParameters } from "./settings";
 import { bookingCountries, bookingCountry, validBookingCity, type Country } from "./locations";
 
-function createStopSchema(countries: readonly Country[]) { return z.object({
+export function createStopSchema(countries: readonly Country[]) { return z.object({
   countryCode: z.string().trim().length(2).refine(code => !!bookingCountry(code,countries) && bookingCountry(code,countries)?.enabled !== false, "INVALID_COUNTRY"),
   city: z.string().trim().min(1).max(80),
   address: z.string().trim().max(240).default(""),
