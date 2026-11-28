@@ -5,7 +5,7 @@ export class ApiError extends Error {
   constructor(public code: string, public status: number) { super(code); }
 }
 
-async function jsonRequest<T>(path: string, options?: RequestInit): Promise<T> {
+export async function jsonRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { credentials: "same-origin", ...options });
   if (!response.ok) {
     const body = await response.json().catch(() => ({ error: "REQUEST_FAILED" }));

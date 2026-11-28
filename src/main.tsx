@@ -4,13 +4,15 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { LanguageProvider } from "./lib/i18n";
 import { SettingsProvider } from "./lib/settings";
+import { CustomerSessionProvider } from "./lib/customer-session";
 import "./styles.css";
+import "./customer.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
       <SettingsProvider><LanguageProvider>
-        <App />
+        <CustomerSessionProvider><App /></CustomerSessionProvider>
       </LanguageProvider></SettingsProvider>
     </BrowserRouter>
   </StrictMode>

@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { ArrowIcon, CheckIcon, PinIcon, ShieldIcon, TruckIcon } from "../components/Icons";
 import { useLanguage } from "../lib/i18n";
-import { ApiError, getCustomerSession, getPublishedContent, signInCustomer, signOutCustomer, type CustomerAccount, type PublishedContent } from "../lib/api";
+import { ApiError, getPublishedContent, type PublishedContent } from "../lib/api";
+import { useCustomerSession } from "../lib/customer-session";
 
 type InfoKind = "personal" | "business" | "partners" | "help";
 
@@ -94,19 +95,9 @@ export function TrackPage() {
 export function LoginPage() {
   const { language } = useLanguage();
   const zh = language === "zh";
-  const [account, setAccount] = useState<CustomerAccount | null>(null);
-  const [loadingSession, setLoadingSession] = useState(true);
+  const session = useCustomerSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let mounted = true;
-    getCustomerSession()
-      .then(result => { if (mounted) setAccount(result.account); })
-      .catch(() => { if (mounted) setError("REQUEST_FAILED"); })
-      .finally(() => { if (mounted) setLoadingSession(false); });
-    return () => { mounted = false; };
-  }, []);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -114,23 +105,9 @@ export function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const result = await signInCustomer(String(fields.get("email") ?? ""), String(fields.get("password") ?? ""));
-      setAccount(result.account);
+      await session.login(String(fields.get("email") ?? ""), String(fields.get("password") ?? ""));
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.code : "REQUEST_FAILED");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function signOut() {
-    setBusy(true);
-    setError("");
-    try {
-      await signOutCustomer();
-      setAccount(null);
-    } catch {
-      setError("REQUEST_FAILED");
     } finally {
       setBusy(false);
     }
@@ -140,21 +117,12 @@ export function LoginPage() {
     INVALID_CREDENTIALS: zh ? "邮箱或密码不正确。" : "The email or password is incorrect.",
     RATE_LIMITED: zh ? "尝试次数过多，请稍后再试。" : "Too many attempts. Please try again later.",
   };
+  if (session.status === "signed-in") return <Navigate to="/account" replace />;
   return (
     <section className="auth-page">
       <div className="auth-card">
-        <h1>{account ? (zh ? "客户账户" : "Customer account") : (zh ? "客户登录" : "Customer sign-in")}</h1>
-        {loadingSession ? <p role="status">{zh ? "正在加载…" : "Loading…"}</p> : account ? (
-          <>
-            <p role="status">{zh ? "已登录" : "Signed in"} · {account.email}</p>
-            <div className="simple-actions">
-              <Link to="/book" className="button">{zh ? "预约运输" : "Book a delivery"}</Link>
-              <button type="button" className="button button--ghost" disabled={busy} onClick={() => void signOut()}>
-                {zh ? "退出登录" : "Sign out"}
-              </button>
-            </div>
-          </>
-        ) : (
+        <h1>{zh ? "客户登录" : "Customer sign-in"}</h1>
+        {session.status === "loading" ? <p role="status">{zh ? "正在加载…" : "Loading…"}</p> : (
           <form method="post" onSubmit={signIn}>
             <label>
               <span>{zh ? "电子邮箱" : "Email address"}</span>
@@ -191,6 +159,7 @@ export function LegalPage() {
       <h2>{zh ? "到期与删除" : "Expiry and deletion"}</h2>
       <p>{zh ? "每个草稿空间最多 30 份草稿，在首次保存起 30 天后统一到期，后续修改不会延长。到期即无法通过 API 访问，每日清理任务删除主数据库中的到期记录。也可随时在“我的草稿”中删除单份。服务商备份可能在其恢复保留期内仍包含已删除记录。" : "A workspace holds up to 30 drafts and expires 30 days after its first save; edits do not extend this. API access ends at expiry, and a daily cleanup removes expired records from the live database. You can delete individual drafts from My drafts at any time. Provider backups may retain deleted records during their recovery retention period."}</p>
       <h2>{zh ? "存储位置与服务范围" : "Storage location and service scope"}</h2>
+      <p>{zh ? "登录客户中心后，保存的草稿关联当前账号，可跨设备访问，也可在客户中心删除。浏览器草稿只有在你选择导入后才会复制到账号。提交运输需求时，运营团队可查看本次提交的资料与相关回复。" : "Drafts saved in the customer centre are linked to your account and can be accessed on other devices or deleted from the centre. Browser drafts are copied into the account when you choose to import them. Operations staff can view the transport details and messages in requests you submit."}</p>
       <p>{zh ? "D1 数据库使用欧盟辖区设置。这不代表全部网络处理均发生在欧盟，也不代表已完成隐私合规审核。草稿不会向司机发布、形成运输合同或收取费用。" : "D1 uses the EU jurisdiction setting. This does not mean all network processing occurs in the EU or that a privacy compliance review is complete. Drafts are not sent to drivers, do not create transport contracts and do not collect payment."}</p>
       <Link className="button button--ghost" to="/drafts">{zh ? "返回我的草稿" : "Back to My drafts"}</Link>
     </div></section>;

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
+import { parse } from "hono/utils/cookie";
 import { z } from "zod";
 import { digest, token } from "./admin-auth";
 import { dummyPasswordHash, verifyPassword } from "./admin-password";
@@ -85,17 +86,23 @@ customerAuth.post("/login", bodyLimit({ maxSize: 4096, onError: c => c.json({ er
   return c.json({ account: { email } });
 });
 
-customerAuth.get("/session", async c => {
-  const { name } = sessionCookie(new URL(c.req.url));
-  const raw = getCookie(c, name);
-  if (!raw || !tokenPattern.test(raw)) return c.json({ account: null });
-  const account = await c.env.DB!.prepare(`
-    SELECT u.email FROM customer_sessions s
+export async function customerIdentity(db: D1Database, request: Request) {
+  const { name } = sessionCookie(new URL(request.url));
+  const raw = parse(request.headers.get("Cookie") ?? "", name)[name];
+  if (!raw || !tokenPattern.test(raw)) return null;
+  return db.prepare(`
+    SELECT u.id, u.email, u.display_name, u.phone_e164, u.preferred_language FROM customer_sessions s
     JOIN customer_credentials c ON c.user_id = s.user_id AND c.version = s.credential_version
     JOIN users u ON u.id = s.user_id AND u.status = 'active'
     WHERE s.token_hash = ? AND s.expires_at > ?
-  `).bind(digest(raw), now()).first<{ email: string }>();
-  return c.json({ account });
+  `).bind(digest(raw), now()).first<{
+    id: string; email: string; display_name: string | null; phone_e164: string | null; preferred_language: string;
+  }>();
+}
+
+customerAuth.get("/session", async c => {
+  const account = await customerIdentity(c.env.DB!, c.req.raw);
+  return c.json({ account: account ? { email: account.email } : null });
 });
 
 customerAuth.post("/logout", async c => {
