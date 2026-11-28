@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowIcon, CheckIcon, PinIcon, ShieldIcon, TruckIcon } from "../components/Icons";
 import { useLanguage } from "../lib/i18n";
-import { getPublishedContent, type PublishedContent } from "../lib/api";
+import { ApiError, getCustomerSession, getPublishedContent, signInCustomer, signOutCustomer, type CustomerAccount, type PublishedContent } from "../lib/api";
 
 type InfoKind = "personal" | "business" | "partners" | "help";
 
@@ -94,15 +94,82 @@ export function TrackPage() {
 export function LoginPage() {
   const { language } = useLanguage();
   const zh = language === "zh";
+  const [account, setAccount] = useState<CustomerAccount | null>(null);
+  const [loadingSession, setLoadingSession] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let mounted = true;
+    getCustomerSession()
+      .then(result => { if (mounted) setAccount(result.account); })
+      .catch(() => { if (mounted) setError("REQUEST_FAILED"); })
+      .finally(() => { if (mounted) setLoadingSession(false); });
+    return () => { mounted = false; };
+  }, []);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      const result = await signInCustomer(String(fields.get("email") ?? ""), String(fields.get("password") ?? ""));
+      setAccount(result.account);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.code : "REQUEST_FAILED");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut() {
+    setBusy(true);
+    setError("");
+    try {
+      await signOutCustomer();
+      setAccount(null);
+    } catch {
+      setError("REQUEST_FAILED");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const errors: Record<string, string> = {
+    INVALID_CREDENTIALS: zh ? "邮箱或密码不正确。" : "The email or password is incorrect.",
+    RATE_LIMITED: zh ? "尝试次数过多，请稍后再试。" : "Too many attempts. Please try again later.",
+  };
   return (
     <section className="auth-page">
       <div className="auth-card">
-        <span className="kicker">{zh ? "账户" : "Your account"}</span>
-        <h1>{zh ? "欢迎来到 Moviloq" : "Welcome to Moviloq"}</h1>
-        <p>{zh ? "账户认证将在下一开发阶段接入。" : "Secure account authentication is being connected in the next phase."}</p>
-        <label><span>{zh ? "电子邮箱" : "Email address"}</span><input type="email" placeholder="you@example.com" disabled /></label>
-        <button className="button button--full" disabled>{zh ? "即将开放" : "Coming next"}</button>
-        <div className="auth-note"><ShieldIcon size={18} />{zh ? "平台员工使用独立的账号密码后台登录" : "Platform staff use the separate password-protected admin portal"}</div>
+        <h1>{account ? (zh ? "客户账户" : "Customer account") : (zh ? "客户登录" : "Customer sign-in")}</h1>
+        {loadingSession ? <p role="status">{zh ? "正在加载…" : "Loading…"}</p> : account ? (
+          <>
+            <p role="status">{zh ? "已登录" : "Signed in"} · {account.email}</p>
+            <div className="simple-actions">
+              <Link to="/book" className="button">{zh ? "预约运输" : "Book a delivery"}</Link>
+              <button type="button" className="button button--ghost" disabled={busy} onClick={() => void signOut()}>
+                {zh ? "退出登录" : "Sign out"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <form method="post" onSubmit={signIn}>
+            <label>
+              <span>{zh ? "电子邮箱" : "Email address"}</span>
+              <input name="email" type="email" autoComplete="username" maxLength={254} required />
+            </label>
+            <label>
+              <span>{zh ? "密码" : "Password"}</span>
+              <input name="password" type="password" autoComplete="current-password" maxLength={512} required />
+            </label>
+            <button className="button button--full" disabled={busy}>
+              {busy ? (zh ? "正在登录…" : "Signing in…") : (zh ? "登录" : "Sign in")}
+            </button>
+          </form>
+        )}
+        {error && <p className="form-alert" role="alert">{errors[error] ?? (zh ? "暂时无法完成，请稍后再试。" : "Something went wrong. Please try again.")}</p>}
       </div>
     </section>
   );
