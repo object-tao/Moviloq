@@ -155,9 +155,10 @@ function RequestTable({ requests }: { requests: TransportRequest[] }) {
   return <div className="customer-table-scroll"><table className="customer-table">
     <thead><tr><th>{zh ? "需求编号" : "Reference"}</th><th>{zh ? "路线与车型" : "Route and vehicle"}</th><th>{zh ? "状态" : "Status"}</th><th>{zh ? "最近更新" : "Updated"}</th></tr></thead>
     <tbody>{requests.map(item => <tr key={item.id}>
-      <td><Link to={`/account/requests/${item.id}`}>{item.reference}</Link></td>
-      <td>{routeText(item.booking, language, countries)}<small>{formatCustomerVehicle(item.booking.vehicleId, language)}</small></td>
-      <td><Status status={item.status} /></td><td>{formatCustomerDate(item.updatedAt, language)}</td>
+      <td data-label={zh ? "需求编号" : "Reference"}><Link to={`/account/requests/${item.id}`}>{item.reference}</Link></td>
+      <td data-label={zh ? "路线与车型" : "Route and vehicle"}><div>{routeText(item.booking, language, countries)}<small>{formatCustomerVehicle(item.booking.vehicleId, language)}</small></div></td>
+      <td data-label={zh ? "状态" : "Status"}><Status status={item.status} /></td>
+      <td data-label={zh ? "最近更新" : "Updated"}>{formatCustomerDate(item.updatedAt, language)}</td>
     </tr>)}</tbody>
   </table></div>;
 }
@@ -215,8 +216,10 @@ export function CustomerQuotesPage() {
         {query.data.quotes.length ? <div className="customer-table-scroll"><table className="customer-table">
           <thead><tr><th>{zh ? "线路" : "Route"}</th><th>{zh ? "车型" : "Vehicle"}</th><th>{zh ? "报价" : "Estimate"}</th><th>{zh ? "估价时间" : "Estimated at"}</th></tr></thead>
           <tbody>{query.data.quotes.map(item => <tr key={item.id}>
-            <td>{routeText(item.route, language, countries)}</td><td>{formatCustomerVehicle(item.route.vehicleId, language)}</td>
-            <td><QuoteAmount estimate={item.estimate} /></td><td>{formatCustomerDate(item.createdAt, language)}</td>
+            <td data-label={zh ? "线路" : "Route"}>{routeText(item.route, language, countries)}</td>
+            <td data-label={zh ? "车型" : "Vehicle"}>{formatCustomerVehicle(item.route.vehicleId, language)}</td>
+            <td data-label={zh ? "报价" : "Estimate"}><QuoteAmount estimate={item.estimate} /></td>
+            <td data-label={zh ? "估价时间" : "Estimated at"}>{formatCustomerDate(item.createdAt, language)}</td>
           </tr>)}</tbody>
         </table></div> : <p className="customer-empty">{zh ? "这一页暂无报价记录。" : "There are no estimates on this page."}</p>}
         <CustomerPagination {...pager} hasMore={query.data.hasMore} />
