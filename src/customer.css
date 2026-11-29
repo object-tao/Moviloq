@@ -175,6 +175,50 @@
 }
 .customer-form textarea { resize: vertical; }
 .customer-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.customer-address-dialog {
+  width: min(calc(100% - 28px), 600px);
+  max-height: calc(100dvh - 28px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #dbe4dd;
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.customer-address-dialog::backdrop { background: rgb(16 46 42 / 50%); }
+html:has(.customer-address-dialog[open]) { overflow: hidden; }
+.customer-address-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #e4eae4;
+  background: #fff;
+}
+.customer-address-dialog-header h2 { margin: 0; font-size: 1.2rem; }
+.customer-address-close {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: #f0f5f1;
+  cursor: pointer;
+}
+.customer-address-close:disabled { opacity: .55; cursor: default; }
+.customer-address-fields { display: grid; gap: 15px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.customer-address-dialog-actions { justify-content: flex-end; }
+.customer-address-delete-note { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.customer-address-delete { background: #953d31; }
+.customer-address-delete:not(:disabled):hover { background: #7e3026; }
 .customer-content .booking-page { padding: 0; }
 .customer-content .booking-page > .container { margin: 0; width: 100%; }
 .customer-content .booking-heading h1 { font-size: clamp(1.65rem, 3vw, 2.3rem); }
