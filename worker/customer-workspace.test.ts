@@ -72,10 +72,15 @@ describe("customer workspace", () => {
     const { draft } = await created.json<{ draft: AccountDraft }>();
     expect(draft.estimate).toBeNull();
     expect((await publicRequest(accountPath + "/drafts/" + draft.id, other)).status).toBe(404);
-    expect((await publicRequest(accountPath + "/drafts/" + draft.id, customer, "PUT", { booking: completeBooking(), version: 1 })).status).toBe(200);
+    const typedBooking = completeBooking();
+    typedBooking.pickup.addressType = "commercial";
+    typedBooking.dropoffs[0].addressType = "residential";
+    typedBooking.dropoffs.push({ ...blankStop(), city: "Hamburg", addressType: "fba-warehouse" });
+    expect((await publicRequest(accountPath + "/drafts/" + draft.id, customer, "PUT", { booking: typedBooking, version: 1 })).status).toBe(200);
+    expect(await (await publicRequest(accountPath + "/drafts/" + draft.id)).json()).toMatchObject({ draft: { booking: typedBooking } });
     expect((await publicRequest(accountPath + "/drafts/" + draft.id, customer, "DELETE", undefined, { "If-Match": "1" })).status).toBe(409);
 
-    const visitor = await publicRequest("/api/drafts", "", "POST", { booking: completeBooking() }, { "Idempotency-Key": crypto.randomUUID() });
+    const visitor = await publicRequest("/api/drafts", "", "POST", { booking: typedBooking }, { "Idempotency-Key": crypto.randomUUID() });
     expect(visitor.status).toBe(201);
     const visitorCookie = visitor.headers.get("Set-Cookie")!.split(";")[0];
     const { draft: visitorDraft } = await visitor.json<{ draft: SavedDraft }>();
@@ -84,16 +89,19 @@ describe("customer workspace", () => {
     expect(selected.status).toBe(201);
     const { draft: imported } = await selected.json<{ draft: AccountDraft }>();
     expect(imported.estimate).toEqual(visitorDraft.estimate);
+    expect(imported.booking).toEqual(typedBooking);
     const retry = await publicRequest(accountPath + "/drafts/import", customer + "; " + visitorCookie, "POST", { id: visitorDraft.id });
     expect((await retry.json<{ draft: AccountDraft }>()).draft.id).toBe(imported.id);
     expect(await (await publicRequest(accountPath + "/drafts", other)).json()).toEqual({ drafts: [] });
     expect((await publicRequest("/api/drafts/" + visitorDraft.id, visitorCookie)).status).toBe(200);
     expect((await publicRequest(accountPath + "/drafts/" + draft.id, customer, "DELETE", undefined, { "If-Match": "2" })).status).toBe(204);
 
-    const stop = { ...blankStop(), city: "Berlin", address: "Example House 10" };
+    const stop = { ...blankStop(), city: "Berlin", address: "Example House 10", addressType: "residential" };
     const address = await publicRequest(accountPath + "/addresses", customer, "POST", { label: "Berlin", stop });
     expect(address.status).toBe(201);
     const { address: saved } = await address.json<{ address: CustomerAddress }>();
+    expect(saved.stop.addressType).toBe("residential");
+    expect((await publicRequest(accountPath + "/addresses", customer, "POST", { label: "Invalid", stop: { ...stop, addressType: "invalid" } })).status).toBe(422);
     expect(await (await publicRequest(accountPath + "/addresses", other)).json()).toEqual({ addresses: [] });
     expect((await publicRequest(accountPath + "/addresses/" + saved.id, other, "DELETE", undefined, { "If-Match": "1" })).status).toBe(404);
     expect((await publicRequest(accountPath + "/addresses/" + saved.id, customer, "PUT", { label: "Work", stop, version: 1 })).status).toBe(200);
@@ -106,8 +114,8 @@ describe("customer workspace", () => {
 
   it("keeps exact USD quote history and supports a permission-checked transport conversation", async () => {
     const booking = completeBooking();
-    booking.pickup = { ...blankStop(), countryCode: "CN", city: "Khorgos" };
-    booking.dropoffs = [{ ...blankStop(), countryCode: "KZ", city: "Almaty" }];
+    booking.pickup = { ...blankStop(), countryCode: "CN", city: "Khorgos", addressType: "commercial" };
+    booking.dropoffs = [{ ...blankStop(), countryCode: "KZ", city: "Almaty", addressType: "fba-warehouse" }];
     booking.vehicleId = "heavy-datongdao-5-axle";
     booking.distanceKm = 1800;
     const result = await publicRequest(accountPath + "/quotes", customer, "POST", { booking });
@@ -125,7 +133,7 @@ describe("customer workspace", () => {
     const response = await publicRequest(accountPath + "/requests", customer, "POST", payload);
     expect(response.status).toBe(201);
     const { request } = await response.json<{ request: TransportRequest }>();
-    expect(request).toMatchObject({ status: "pending", version: 1, estimate: quote.estimate });
+    expect(request).toMatchObject({ status: "pending", version: 1, estimate: quote.estimate, booking });
     expect((await (await publicRequest(accountPath + "/requests", customer, "POST", payload)).json<{ request: TransportRequest }>()).request.id).toBe(request.id);
     const customerPath = accountPath + "/requests/" + request.id;
     const staffPath = "/ops/transport-requests/" + request.id;
@@ -134,7 +142,10 @@ describe("customer workspace", () => {
     const ops = staffCookie("operations");
     const detail = await staffRequest(staffPath, ops);
     expect(detail.status).toBe(200);
-    expect(await detail.text()).toContain("USD 3952.00");
+    const details = await detail.text();
+    expect(details).toContain("USD 3952.00");
+    expect(details).toContain("商业");
+    expect(details).toContain("FBA仓库");
     const csrfCookie = detail.headers.getSetCookie().find(cookie => cookie.startsWith("__Host-moviloq-admin-csrf="))!.split(";")[0];
     const csrf = csrfCookie.split("=")[1];
     const send = (version: string, status: string, message: string) =>

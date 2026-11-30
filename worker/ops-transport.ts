@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { stopAddressTypeLabels } from "../shared/booking";
 import { formatStopLocation } from "../shared/locations";
 import { requestStatuses, requestStatusText } from "../shared/customer-workspace";
 import { actor, db, pageNumber, requirePermission, value, view, type OpsEnv } from "./ops-context";
@@ -54,7 +55,8 @@ transportRoutes.get(`${path}/:id`, async c => {
     [t(v, ["提交时间","Submitted"]), item.createdAt],
     ...[booking.pickup, ...booking.dropoffs].map((stop, index): [string, string] => [
       index === 0 ? t(v, ["提货点","Pickup"]) : `${t(v, ["送达点","Drop-off"])} ${index}`,
-      [formatStopLocation(stop, v.lang, countries), stop.contactName, stop.phone, stop.notes].filter(Boolean).join(" · "),
+      [formatStopLocation(stop, v.lang, countries), stop.addressType && stopAddressTypeLabels[stop.addressType][v.lang],
+        stop.contactName, stop.phone, stop.notes].filter(Boolean).join(" · "),
     ]),
     [t(v, ["车型与里程","Vehicle and distance"]), `${label(v, booking.vehicleId)} · ${booking.distanceKm} km`],
     [t(v, ["货物","Cargo"]), `${booking.cargo.description} · ${booking.cargo.quantity} × · ${booking.cargo.totalWeightKg} kg · ${booking.cargo.totalVolumeM3} m³`],

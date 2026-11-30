@@ -4,7 +4,7 @@ import {
   requestStatusText, type AccountDraft, type CustomerOverview, type CustomerQuote, type RequestEvent, type TransportRequest,
 } from "../../shared/customer-workspace";
 import { formatStopLocation, type Country } from "../../shared/locations";
-import type { BookingInput, SavedDraft } from "../../shared/booking";
+import { stopAddressTypeLabels, type BookingInput, type SavedDraft } from "../../shared/booking";
 import type { QuoteEstimate, VehicleId } from "../../shared/pricing";
 import { vehicles } from "../../shared/pricing";
 import { ArrowIcon, ClockIcon, MenuIcon, PinIcon, RouteIcon, TruckIcon } from "../components/Icons";
@@ -264,7 +264,10 @@ export function CustomerRequestDetail() {
       <header><h2>{zh ? "运输资料" : "Transport details"}</h2></header>
       <dl className="customer-detail">
         {[booking.pickup, ...booking.dropoffs].map((stop, index) => <div key={index}><dt>{index ? (zh ? `送达点 ${index}` : `Drop-off ${index}`) : (zh ? "提货点" : "Pickup")}</dt>
-          <dd>{formatStopLocation(stop, language, countries)}{(stop.contactName || stop.phone) && <small>{[stop.contactName, stop.phone].filter(Boolean).join(" · ")}</small>}</dd></div>)}
+          <dd>{formatStopLocation(stop, language, countries)}
+            {stop.addressType && <small>{stopAddressTypeLabels[stop.addressType][language]}</small>}
+            {(stop.contactName || stop.phone) && <small>{[stop.contactName, stop.phone].filter(Boolean).join(" · ")}</small>}
+          </dd></div>)}
         <div><dt>{zh ? "车型" : "Vehicle"}</dt><dd>{formatCustomerVehicle(booking.vehicleId, language)} · {booking.distanceKm} km</dd></div>
         <div><dt>{zh ? "货物" : "Cargo"}</dt><dd>{booking.cargo.description} · {booking.cargo.totalWeightKg} kg · {booking.cargo.totalVolumeM3} m³</dd></div>
         <div><dt>{zh ? "预约时间" : "Pickup time"}</dt><dd>{booking.scheduledAt ? formatCustomerDate(booking.scheduledAt, language) : (zh ? "尽快安排" : "As soon as available")}</dd></div>
