@@ -4,6 +4,7 @@ import { blankBooking, blankStop, createBookingSchema, quoteInput, validSchedule
 import { vehicles, type QuoteEstimate, type VehicleReference } from "../../shared/pricing";
 import { bookingCountry } from "../../shared/locations";
 import { ArrowIcon, TruckIcon } from "../components/Icons";
+import { StopAddressType } from "../components/StopAddressType";
 import { ApiError, getDraft, getVehicleCatalog, requestQuote, saveDraft } from "../lib/api";
 import { bookingCopy, bookingError } from "../lib/booking-copy";
 import { formatCurrency } from "../lib/format";
@@ -172,6 +173,7 @@ export function BookingPage({ account = false }: { account?: boolean }) {
           <option value="">{country ? t.selectCity : t.countryFirst}</option>{country?.cities.filter(([value])=>!country.disabledCities?.includes(value)||value===stop.city).map(([value, nameZh, nameEn]) => <option key={value} value={value} disabled={country.disabledCities?.includes(value)}>{zh ? `${nameZh} / ${nameEn??value}` : nameEn??value}{country.disabledCities?.includes(value)?(zh?"（已停用）":" (disabled)"):""}</option>)}
         </select></div>
       </div>
+      <StopAddressType value={stop.addressType} onChange={addressType => updateStop(index, { ...stop, addressType })} />
       <details open={stop.address ? true : undefined}><summary>{t.addressDetails}</summary><label>{t.address}<input maxLength={240} autoComplete="off" placeholder={t.addressPlaceholder} value={stop.address} onChange={(e) => updateStop(index, { ...stop, address: e.target.value })} /></label></details>
       <details><summary>{t.contact} · {t.phone}</summary><div className="two-column-fields"><label>{t.contact}<input maxLength={80} value={stop.contactName} onChange={(e) => updateStop(index, { ...stop, contactName: e.target.value })} /></label><label>{t.phone}<input type="tel" maxLength={30} value={stop.phone} onChange={(e) => updateStop(index, { ...stop, phone: e.target.value })} /></label></div><label>{t.access}<input maxLength={400} value={stop.notes} onChange={(e) => updateStop(index, { ...stop, notes: e.target.value })} /></label></details>
     </div>;

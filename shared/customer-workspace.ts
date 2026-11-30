@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createBookingSchema, quoteInput, type BookingInput, type BookingStop } from "./booking";
+import { createBookingSchema, quoteInput, stopAddressTypeSchema, type BookingInput, type BookingStop } from "./booking";
 import type { QuoteEstimate } from "./pricing";
 
 const text = (max: number) => z.string().trim().max(max);
@@ -7,6 +7,7 @@ const bounded = (max: number) => z.number().min(0).max(max);
 export const draftStopSchema = z.object({
   countryCode: z.string().regex(/^(?:[A-Z]{2})?$/),
   city: text(80),
+  addressType: stopAddressTypeSchema.optional(),
   address: text(240),
   contactName: text(80),
   phone: text(30),

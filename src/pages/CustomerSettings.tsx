@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { blankStop, type BookingStop } from "../../shared/booking";
+import { blankStop, stopAddressTypeLabels, type BookingStop } from "../../shared/booking";
 import type { CustomerAddress, CustomerProfile } from "../../shared/customer-workspace";
 import { bookingCountry, formatStopLocation } from "../../shared/locations";
 import { removeAccountRecord, saveCustomerAddress, saveCustomerProfile } from "../lib/customer-api";
@@ -7,6 +7,7 @@ import { useLanguage, type Language } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { CustomerError, CustomerHeading, CustomerLoading, errorCode, useAccountQuery } from "./CustomerArea";
 import { CloseIcon } from "../components/Icons";
+import { StopAddressType } from "../components/StopAddressType";
 
 type AddressAction = { kind: "new" } | { kind: "edit" | "delete"; address: CustomerAddress };
 
@@ -26,7 +27,8 @@ export function CustomerAddressesPage() {
       <section className="customer-panel">
         {!query.data.addresses.length ? <p className="customer-empty">{zh ? "暂无常用地址。" : "You haven’t added any addresses yet."}</p> :
           <ul className="customer-records">{query.data.addresses.map(item => <li key={item.id}>
-            <div><strong>{item.label}</strong><span>{formatStopLocation(item.stop, language, countries)}</span>
+            <div><strong>{item.label}</strong><span>{formatStopLocation(item.stop, language, countries)}
+              {item.stop.addressType && ` · ${stopAddressTypeLabels[item.stop.addressType][language]}`}</span>
               {[item.stop.contactName, item.stop.phone].some(Boolean) && <small>{[item.stop.contactName, item.stop.phone].filter(Boolean).join(" · ")}</small>}</div>
             <div className="customer-record-actions">
               <button className="customer-text-button" type="button" aria-haspopup="dialog"
@@ -119,6 +121,7 @@ function AddressDialog({ action, onDismiss, onSaved }: { action: AddressAction; 
               <option key={id} value={id} disabled={country.disabledCities?.includes(id)}>{zh ? cn : en ?? id}</option>)}
           </select></label>
         </div>
+        <StopAddressType value={stop.addressType} onChange={addressType => setStop(current => ({ ...current, addressType }))} />
         <label>{zh ? "详细地址" : "Street address"}<input value={stop.address} onChange={event => change("address", event.target.value)} maxLength={240} required /></label>
         <div className="customer-form-grid">
           <label>{zh ? "联系人（选填）" : "Contact name (optional)"}<input value={stop.contactName} maxLength={80} onChange={event => change("contactName", event.target.value)} /></label>

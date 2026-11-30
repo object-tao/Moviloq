@@ -3,9 +3,18 @@ import { vehicles, vehicleIds, type QuoteEstimate, type QuoteRequest } from "./p
 import { defaultParameters, type BookingParameters } from "./settings";
 import { bookingCountries, bookingCountry, validBookingCity, type Country } from "./locations";
 
+export const stopAddressTypes = ["commercial", "residential", "fba-warehouse"] as const;
+export const stopAddressTypeSchema = z.enum(stopAddressTypes);
+export const stopAddressTypeLabels = {
+  commercial: { zh: "商业", en: "Commercial" },
+  residential: { zh: "住宅", en: "Residential" },
+  "fba-warehouse": { zh: "FBA仓库", en: "FBA warehouse" },
+} as const;
+
 export function createStopSchema(countries: readonly Country[]) { return z.object({
   countryCode: z.string().trim().length(2).refine(code => !!bookingCountry(code,countries) && bookingCountry(code,countries)?.enabled !== false, "INVALID_COUNTRY"),
   city: z.string().trim().min(1).max(80),
+  addressType: stopAddressTypeSchema.optional(),
   address: z.string().trim().max(240).default(""),
   contactName: z.string().trim().max(80).default(""),
   phone: z.string().trim().max(30).regex(/^[+\d ()-]*$/).default(""),

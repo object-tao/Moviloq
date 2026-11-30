@@ -2110,6 +2110,24 @@ button:disabled { opacity: .5; }
 .cargo-capacity-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .simple-check { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; color: #526660; font-size: 13px; font-weight: 500; cursor: pointer; }
 .simple-check input, .vehicle-option input { width: 18px; height: 18px; min-height: 18px; flex: 0 0 18px; margin: 2px 0 0; padding: 0; accent-color: var(--green); }
+.stop-type { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+.stop-type legend { margin-bottom: 6px; padding: 0; color: #526660; font-size: 13px; font-weight: 650; }
+.stop-type-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.stop-type-options > label.simple-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  margin: 0;
+  padding: 5px 9px;
+  border: 1px solid #cfdad3;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+}
+.stop-type-options > label.simple-check:has(input:checked) { border-color: #518676; background: #eaf4ee; }
+.stop-type-options > label.simple-check input { margin: 0; }
 .vehicle-option { grid-template-columns: 24px minmax(0, 1fr) 18px; gap: 10px; }
 .vehicle-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .schedule-options { display: flex; flex-wrap: wrap; gap: 5px 22px; margin-bottom: 18px; }
