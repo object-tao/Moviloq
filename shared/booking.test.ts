@@ -57,6 +57,15 @@ describe("delivery draft validation", () => {
     expect(result).not.toHaveProperty("estimate");
     expect(result).not.toHaveProperty("extraStops");
   });
+  it("accepts older cargo and validates hazardous goods independently of fragile goods", () => {
+    const booking = sample();
+    expect(bookingSchema.parse(booking).cargo.hazardous).toBeUndefined();
+    for (const fragile of [true, false]) {
+      const cargo = { ...booking.cargo, fragile, hazardous: true };
+      expect(bookingSchema.parse({ ...booking, cargo }).cargo).toEqual(cargo);
+    }
+    expect(bookingSchema.safeParse({ ...booking, cargo: { ...booking.cargo, hazardous: "true" } }).success).toBe(false);
+  });
   it("requires both ends of the route and bounded cargo input", () => {
     expect(bookingSchema.safeParse(blankBooking()).success).toBe(false);
     expect(bookingSchema.safeParse({ ...sample(), dropoffs: [] }).success).toBe(false);

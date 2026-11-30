@@ -269,7 +269,11 @@ export function CustomerRequestDetail() {
             {(stop.contactName || stop.phone) && <small>{[stop.contactName, stop.phone].filter(Boolean).join(" · ")}</small>}
           </dd></div>)}
         <div><dt>{zh ? "车型" : "Vehicle"}</dt><dd>{formatCustomerVehicle(booking.vehicleId, language)} · {booking.distanceKm} km</dd></div>
-        <div><dt>{zh ? "货物" : "Cargo"}</dt><dd>{booking.cargo.description} · {booking.cargo.totalWeightKg} kg · {booking.cargo.totalVolumeM3} m³</dd></div>
+        <div><dt>{zh ? "货物" : "Cargo"}</dt><dd>
+          {booking.cargo.description} · {booking.cargo.totalWeightKg} kg · {booking.cargo.totalVolumeM3} m³
+          {booking.cargo.fragile && <small>{zh ? "包含易碎物品" : "Fragile goods"}</small>}
+          {booking.cargo.hazardous && <small>{zh ? "危险品" : "Hazardous goods"}</small>}
+        </dd></div>
         <div><dt>{zh ? "预约时间" : "Pickup time"}</dt><dd>{booking.scheduledAt ? formatCustomerDate(booking.scheduledAt, language) : (zh ? "尽快安排" : "As soon as available")}</dd></div>
         <div><dt>{zh ? "提交时的估价" : "Estimate at submission"}</dt><dd><QuoteAmount estimate={item.estimate} /></dd></div>
         {booking.notes && <div><dt>{zh ? "其他说明" : "Notes"}</dt><dd>{booking.notes}</dd></div>}

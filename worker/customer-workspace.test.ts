@@ -73,6 +73,7 @@ describe("customer workspace", () => {
     expect(draft.estimate).toBeNull();
     expect((await publicRequest(accountPath + "/drafts/" + draft.id, other)).status).toBe(404);
     const typedBooking = completeBooking();
+    Object.assign(typedBooking.cargo, { fragile: true, hazardous: true });
     typedBooking.pickup.addressType = "commercial";
     typedBooking.dropoffs[0].addressType = "residential";
     typedBooking.dropoffs.push({ ...blankStop(), city: "Hamburg", addressType: "fba-warehouse" });
@@ -84,6 +85,7 @@ describe("customer workspace", () => {
     expect(visitor.status).toBe(201);
     const visitorCookie = visitor.headers.get("Set-Cookie")!.split(";")[0];
     const { draft: visitorDraft } = await visitor.json<{ draft: SavedDraft }>();
+    expect(visitorDraft.booking.cargo).toMatchObject({ fragile: true, hazardous: true });
     expect((await publicRequest(accountPath + "/drafts/import", customer, "POST", { id: visitorDraft.id })).status).toBe(404);
     const selected = await publicRequest(accountPath + "/drafts/import", customer + "; " + visitorCookie, "POST", { id: visitorDraft.id });
     expect(selected.status).toBe(201);
@@ -118,6 +120,7 @@ describe("customer workspace", () => {
     booking.dropoffs = [{ ...blankStop(), countryCode: "KZ", city: "Almaty", addressType: "fba-warehouse" }];
     booking.vehicleId = "heavy-datongdao-5-axle";
     booking.distanceKm = 1800;
+    Object.assign(booking.cargo, { fragile: true, hazardous: true });
     const result = await publicRequest(accountPath + "/quotes", customer, "POST", { booking });
     expect(result.status).toBe(201);
     const { quote } = await result.json<{ quote: CustomerQuote }>();
@@ -146,6 +149,7 @@ describe("customer workspace", () => {
     expect(details).toContain("USD 3952.00");
     expect(details).toContain("商业");
     expect(details).toContain("FBA仓库");
+    expect(details).toContain("危险品");
     const csrfCookie = detail.headers.getSetCookie().find(cookie => cookie.startsWith("__Host-moviloq-admin-csrf="))!.split(";")[0];
     const csrf = csrfCookie.split("=")[1];
     const send = (version: string, status: string, message: string) =>

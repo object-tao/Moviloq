@@ -39,7 +39,8 @@ export function createBookingSchema(catalog: typeof vehicles = vehicles, countri
     lengthCm: z.number().positive().max(2000),
     widthCm: z.number().positive().max(400),
     heightCm: z.number().positive().max(500),
-    fragile: z.boolean()
+    fragile: z.boolean(),
+    hazardous: z.boolean().optional(),
   }),
   loadingHelp: z.boolean(),
   helper: z.boolean(),
