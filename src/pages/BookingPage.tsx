@@ -199,7 +199,15 @@ export function BookingPage({ account = false }: { account?: boolean }) {
             <label>{t.description}<input required minLength={2} maxLength={160} value={booking.cargo.description} onChange={(e) => change({ ...booking, cargo: { ...booking.cargo, description: e.target.value } })} /></label>
             <div className="cargo-capacity-fields"><label>{t.quantity}<input required type="number" min={1} max={500} value={booking.cargo.quantity || ""} onChange={(e) => change({ ...booking, cargo: { ...booking.cargo, quantity: Number(e.target.value) } })} /></label><label>{t.weight}<input required type="number" min={0.1} max={44000} step="0.1" value={booking.cargo.totalWeightKg || ""} onChange={(e) => change({ ...booking, cargo: { ...booking.cargo, totalWeightKg: Number(e.target.value) } })} /></label><label>{t.volume}<input required type="number" min={0.01} max={500} step="0.01" value={booking.cargo.totalVolumeM3 || ""} onChange={(e) => change({ ...booking, cargo: { ...booking.cargo, totalVolumeM3: Number(e.target.value) } })} /></label></div>
             <p className="field-note">{t.dimensions}</p><div className="dimension-fields">{([['lengthCm', t.length, 2000], ['widthCm', t.width, 400], ['heightCm', t.height, 500]] as const).map(([field, label, max]) => <label key={field}>{label}<input required type="number" min={1} max={max} value={booking.cargo[field] || ""} onChange={(e) => change({ ...booking, cargo: { ...booking.cargo, [field]: Number(e.target.value) } })} /></label>)}</div>
-            <label className="simple-check"><input type="checkbox" checked={booking.cargo.fragile} onChange={(e) => change({ ...booking, cargo: { ...booking.cargo, fragile: e.target.checked } })} />{t.fragile}</label>
+            <div className="cargo-flags">
+              {(["fragile", "hazardous"] as const).map(flag => (
+                <label className="simple-check" key={flag}>
+                  <input type="checkbox" checked={booking.cargo[flag] ?? false}
+                    onChange={event => change({ ...booking, cargo: { ...booking.cargo, [flag]: event.target.checked } })} />
+                  {t[flag]}
+                </label>
+              ))}
+            </div>
           </section>
           <section className="form-section"><div className="form-section__heading"><span>3</span><div><h2>{t.vehicle}</h2></div></div><div className="vehicle-options">
             {Object.values(catalog).sort((a,b)=>(a.sortOrder??100)-(b.sortOrder??100)).map((vehicle) => <label key={vehicle.id} className={`vehicle-option ${booking.vehicleId === vehicle.id ? "selected" : ""}`}><TruckIcon size={24} /><span><strong>{(zh?vehicle.nameZh:vehicle.nameEn)||vehicleNames[vehicle.id][zh ? 1 : 0]}</strong><small>{vehicle.capacityKg.toLocaleString()} kg{vehicle.effectiveVolumeM3 ? ` · ${vehicle.effectiveVolumeM3} m³` : ""} · {vehicle.cargoSizeCm.join(" × ")} cm</small>{(zh?vehicle.descriptionZh:vehicle.descriptionEn)&&<small>{zh?vehicle.descriptionZh:vehicle.descriptionEn}</small>}{vehicle.pricingStatus==="test-placeholder"&&<small className="test-price-label">{t.testPrice}</small>}</span><input type="radio" name="vehicle" value={vehicle.id} checked={booking.vehicleId === vehicle.id} onChange={() => change({ ...booking, vehicleId: vehicle.id })} /></label>)}

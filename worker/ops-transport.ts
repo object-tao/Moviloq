@@ -64,6 +64,7 @@ transportRoutes.get(`${path}/:id`, async c => {
     [t(v, ["预约时间","Pickup time"]), booking.scheduledAt ?? t(v, ["尽快安排","As soon as available"])],
     [t(v, ["要求","Requirements"]), [
       booking.cargo.fragile && t(v, ["易碎","Fragile"]),
+      booking.cargo.hazardous && t(v, ["危险品","Hazardous goods"]),
       booking.loadingHelp && t(v, ["装卸协助","Loading help"]),
       booking.helper && t(v, ["额外搬运人员","Additional helper"]),
       booking.priority && t(v, ["优先匹配","Priority matching"]),
