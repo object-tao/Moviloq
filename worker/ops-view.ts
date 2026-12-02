@@ -1,9 +1,10 @@
 import { can, type Role } from "../shared/operations";
 import type { Field, Label } from "./ops-fields";
 
-export type View = { lang: "zh" | "en"; role: Role; csrf: string };
+export type FormView = { lang: "zh" | "en"; csrf: string };
+export type View = FormView & { role: Role };
 export const h = (value: unknown) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-export const t = (v: View, label: Label) => label[v.lang === "zh" ? 0 : 1];
+export const t = (v: FormView, label: Label) => label[v.lang === "zh" ? 0 : 1];
 export const labels: Record<string, Label> = {
   fleet: ["合作车队", "Fleets"], driver: ["司机", "Drivers"], vehicle: ["车辆 / 车型", "Vehicles / classes"],
   "fleet-list": ["车队列表", "Fleet list"], "driver-list": ["司机列表", "Driver list"], "vehicle-list": ["车辆列表", "Vehicle list"],
@@ -23,15 +24,15 @@ export const labels: Record<string, Label> = {
   "heavy-flatbed-17m-5-axle": ["17米平板车5轴", "17 m flatbed · 5 axles"], "heavy-flatbed-17m-6-axle": ["17米平板车6轴", "17 m flatbed · 6 axles"],
   faq: ["常见问题", "FAQ"], announcement: ["公告", "Announcement"], service: ["服务说明", "Service information"],
 };
-export function label(v: View, key: string) { return labels[key] ? t(v, labels[key]) : key; }
-export const badge = (v: View, key: string) => `<span class="badge ${h(key)}">${h(label(v, key))}</span>`;
+export function label(v: FormView, key: string) { return labels[key] ? t(v, labels[key]) : key; }
+export const badge = (v: FormView, key: string) => `<span class="badge ${h(key)}">${h(label(v, key))}</span>`;
 export const link = (url: string, text: string, cls = "") => `<a class="${h(cls)}" href="${h(url)}">${h(text)}</a>`;
 export const hidden = (name: string, value: unknown) => `<input type="hidden" name="${h(name)}" value="${h(value)}">`;
-export const submit = (v: View, text: Label = ["保存", "Save"], name = "", value = "") => `<button class="btn" type="submit"${name ? ` name="${h(name)}" value="${h(value)}"` : ""}>${h(t(v, text))}</button>`;
-export function form(v: View, action: string, contents: string, multipart = false) {
+export const submit = (v: FormView, text: Label = ["保存", "Save"], name = "", value = "") => `<button class="btn" type="submit"${name ? ` name="${h(name)}" value="${h(value)}"` : ""}>${h(t(v, text))}</button>`;
+export function form(v: FormView, action: string, contents: string, multipart = false) {
   return `<form class="ops-form" method="post" action="${h(action)}"${multipart ? ' enctype="multipart/form-data"' : ""}>${hidden("csrf", v.csrf)}${contents}</form>`;
 }
-export function field(v: View, definition: Field, value: unknown = ""): string {
+export function field(v: FormView, definition: Field, value: unknown = ""): string {
   const { key, type = "text", required, max = 600, min, step = "0.01", options = [] } = definition;
   const attributes = `id="${h(key)}" name="${h(key)}"${required ? " required" : ""}`;
   const title = h(t(v, definition.label));
@@ -40,18 +41,18 @@ export function field(v: View, definition: Field, value: unknown = ""): string {
   const control = type === "textarea" ? `<textarea ${attributes} maxlength="${max}" rows="4">${h(value)}</textarea>` : type === "select" ? `<select ${attributes}>${options.map(option => `<option value="${h(option)}"${value === option ? " selected" : ""}>${h(label(v, option))}</option>`).join("")}</select>` : `<input type="${type}" ${attributes} value="${h(value)}"${type === "number" ? ` step="${h(step)}"${min !== undefined ? ` min="${min}"` : ""}${definition.max !== undefined ? ` max="${max}"` : ""}` : ` maxlength="${max}"`}>`;
   return `<label class="field${type === "textarea" ? " wide" : ""}" for="${h(key)}"><span>${title}${required ? " *" : ""}</span>${control}</label>`;
 }
-export function fields(v: View, definitions: Field[], data: Record<string, unknown> = {}) { return `<div class="form-grid">${definitions.map(def => field(v, def, data[def.key])).join("")}</div>`; }
-export const reasonField = (v: View) => field(v, { key: "reason", label: ["操作原因 / 变更说明", "Reason for this action"], required: true, max: 300 });
-export function select(v: View, name: string, title: Label, options: { id: string; name: string }[], current = "", empty: Label = ["不关联", "None"]) {
+export function fields(v: FormView, definitions: Field[], data: Record<string, unknown> = {}) { return `<div class="form-grid">${definitions.map(def => field(v, def, data[def.key])).join("")}</div>`; }
+export const reasonField = (v: FormView) => field(v, { key: "reason", label: ["操作原因 / 变更说明", "Reason for this action"], required: true, max: 300 });
+export function select(v: FormView, name: string, title: Label, options: { id: string; name: string }[], current = "", empty: Label = ["不关联", "None"]) {
   return `<label class="field">${h(t(v, title))}<select name="${h(name)}"><option value="">${h(t(v, empty))}</option>${options.map(option => `<option value="${h(option.id)}"${option.id === current ? " selected" : ""}>${h(option.name)}</option>`).join("")}</select></label>`;
 }
 export function panel(title: string, body: string, sub = "") { return `<section class="panel"><div class="panel-heading"><h2>${h(title)}</h2>${sub}</div>${body}</section>`; }
-export function table(v: View, headings: Label[], rows: string[][], empty: Label = ["暂无资料。新增或提交后会显示在这里。", "No records yet. Added or submitted records will appear here."]) {
+export function table(v: FormView, headings: Label[], rows: string[][], empty: Label = ["暂无资料。新增或提交后会显示在这里。", "No records yet. Added or submitted records will appear here."]) {
   if (!rows.length) return `<div class="empty"><span aria-hidden="true">◇</span><h3>${h(t(v, ["这里还没有记录", "No records yet"]))}</h3><p>${h(t(v, empty))}</p></div>`;
   return `<div class="table-scroll" tabindex="0" role="region" aria-label="${h(t(v, ["数据列表", "Data table"]))}"><table><thead><tr>${headings.map(heading => `<th scope="col">${h(t(v, heading))}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
-export function pagination(v: View, path: string, page: number, hasNext: boolean, parameter = "page") { return `<div class="pagination">${page > 1 ? link(`${path}${path.includes("?") ? "&" : "?"}${parameter}=${page - 1}`, t(v, ["← 上一页", "← Previous"])) : ""}<span>${h(t(v, ["页", "Page"]))} ${page}</span>${hasNext ? link(`${path}${path.includes("?") ? "&" : "?"}${parameter}=${page + 1}`, t(v, ["下一页 →", "Next →"])) : ""}</div>`; }
-export function errors(v: View, message: string) { return `<div class="notice" role="alert">${h(message)}<p>${h(t(v, ["请返回上一页，核对资料后重试；若发生版本冲突，请刷新最新记录。", "Go back and check the details. For a version conflict, reload the latest record before retrying."]))}</p></div>`; }
+export function pagination(v: FormView, path: string, page: number, hasNext: boolean, parameter = "page") { return `<div class="pagination">${page > 1 ? link(`${path}${path.includes("?") ? "&" : "?"}${parameter}=${page - 1}`, t(v, ["← 上一页", "← Previous"])) : ""}<span>${h(t(v, ["页", "Page"]))} ${page}</span>${hasNext ? link(`${path}${path.includes("?") ? "&" : "?"}${parameter}=${page + 1}`, t(v, ["下一页 →", "Next →"])) : ""}</div>`; }
+export function errors(v: FormView, message: string) { return `<div class="notice" role="alert">${h(message)}<p>${h(t(v, ["请返回上一页，核对资料后重试；若发生版本冲突，请刷新最新记录。", "Go back and check the details. For a version conflict, reload the latest record before retrying."]))}</p></div>`; }
 function navigation(v: View, section: string) {
   type Item = [string, string, Label];
   const entry = ([id, url, name]: Item) => `<a href="${h(url)}"${id === section ? ' aria-current="page"' : ""}><span class="nav-dot" aria-hidden="true"></span>${h(t(v, name))}</a>`;

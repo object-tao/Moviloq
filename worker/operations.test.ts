@@ -37,6 +37,90 @@ async function approve(id:string){await success(await upload(id));const doc=last
 function stringData(data:Record<string,unknown>){return Object.fromEntries(Object.entries(data).map(([key,val])=>[key,typeof val==="boolean"?val?"on":"":String(val)]));}
 async function price(base:number){const location=await success(await post("/ops/configs/create",{kind:"pricing",scope:"transporter",title:`Test pricing ${base}`,...stringData({...defaultPricing("transporter"),baseNet:base}),reason:"Create test pricing"}));return location.split("/")[3].split("?")[0];}
 describe("operations preparation",()=>{
+  it("activates scoped partner access, records fleet changes, and revokes sessions on reissue",async()=>{
+    const fleet=await create("fleet",{name:"Fleet Portal A"});
+    const otherFleet=await create("fleet",{name:"Fleet Portal B"});
+    const driver=await create("driver",{fleet_id:fleet,name:"Driver Portal A"});
+    const otherDriver=await create("driver",{fleet_id:otherFleet,name:"Driver Portal B"});
+    const foreignDocument=await upload(otherDriver);
+    expect(foreignDocument.status).toBe(303);
+    const docId=lastDoc(otherDriver).id;
+
+    const invite=async(resource:string,email:string)=>{
+      const issued=await post(`/ops/resource/${resource}/partner-account`,{action:"invite",email,reason:"Verified test partner"});
+      expect(issued.status).toBe(201);
+      expect(issued.headers.get("cache-control")).toBe("no-store");
+      const code=(await issued.text()).match(/<code[^>]*>([a-f0-9]{64})<\/code>/)?.[1];
+      expect(code).toBeTruthy();
+      expect(ops.sqlite.prepare("SELECT invitation_hash FROM partner_accounts WHERE resource_id=?").get(resource)?.invitation_hash).toBe(digest(code!));
+      return code!;
+    };
+    const path=`/ops/resource/${fleet}/partner-account`;
+    signIn("operations");
+    expect((await post(path,{action:"invite",email:"fleet@example.test",reason:"Test permission"})).status).toBe(403);
+    signIn("owner");
+    const fleetCode=await invite(fleet,"fleet@example.test");
+    const driverCode=await invite(driver,"driver@example.test");
+    const publicOrigin="https://moviloq.com";
+    const partnerCookies=new Map<string,string>();
+    async function partner(path:string,body?:URLSearchParams|FormData,requestOrigin=publicOrigin) {
+      const kind=path.split("/")[1];
+      const cookie=[...partnerCookies].filter(([key])=>key.startsWith(`__Secure-moviloq-${kind}-`)).map(([key,value])=>`${key}=${value}`).join("; ");
+      if(body && !body.has("csrf")) body.set("csrf",partnerCookies.get(`__Secure-moviloq-${kind}-csrf`) ?? "");
+      const response=await publicApp.fetch(new Request(publicOrigin+path,{
+        method:body?"POST":"GET",headers:{Cookie:cookie,...(body?{Origin:requestOrigin}:{})},body,
+      }),{DB:ops.db,ENVIRONMENT:"production"});
+      for(const entry of response.headers.getSetCookie()){
+        const [pair]=entry.split(";");
+        const [key,value]=pair.split("=");
+        partnerCookies.set(key,value);
+      }
+      return response;
+    }
+    const password="Synthetic portal test password";
+    for(const [kind,code] of [["fleet",fleetCode],["driver",driverCode]]){
+      expect((await partner(`/${kind}`)).headers.get("location")).toBe(`/${kind}/login`);
+      const data=()=>new URLSearchParams({email:`${kind}@example.test`,password,code});
+      expect((await partner(`/${kind}/activate`,data(),"https://external.example.test")).status).toBe(403);
+      expect((await partner(`/${kind}/activate`,data())).status).toBe(303);
+      expect((await partner(`/${kind}/activate`,data())).status).toBe(401);
+      expect((await partner(`/${kind}/login`,data())).headers.get("location")).toBe(`/${kind}`);
+    }
+    expect((await (await partner("/fleet/drivers")).text())).toContain("Driver Portal A");
+    expect((await (await partner("/fleet/drivers")).text())).not.toContain("Driver Portal B");
+    expect((await partner(`/fleet/records/${otherDriver}/documents/${docId}`)).status).toBe(404);
+    expect((await partner(`/fleet/records/${otherDriver}/save`,new URLSearchParams({name:"Other"}))).status).toBe(404);
+    expect((await partner(`/driver/records/${fleet}`)).status).toBe(404);
+    const wrongRole=await publicApp.fetch(new Request(publicOrigin+"/fleet",{
+      headers:{Cookie:`__Secure-moviloq-fleet-session=${partnerCookies.get("__Secure-moviloq-driver-session")}`},
+    }),{DB:ops.db,ENVIRONMENT:"production"});
+    expect(wrongRole.headers.get("location")).toBe("/fleet/login");
+
+    const form=new URLSearchParams({name:"New Partner Vehicle",vehicleClass:"transporter",country:"DE",registration:"TEST 100",
+      capacityKg:"1000",lengthCm:"320",widthCm:"140",heightCm:"180",consent:"on",fleet_id:otherFleet});
+    const location=await success(await partner("/fleet/vehicles/new",form));
+    const vehicle=location.split("/")[3].split("?")[0];
+    expect(row(vehicle)).toMatchObject({fleet_id:fleet,status:"draft"});
+    expect((await partner(`/fleet/records/${vehicle}/pair`,new URLSearchParams({version:version(vehicle),driver_id:otherDriver}))).status).toBe(404);
+    const attachment=new FormData();
+    attachment.set("file",new File(["%PDF-1.4\nsynthetic file"],"synthetic.pdf",{type:"application/pdf"}));
+    attachment.set("document_type","vehicle_registration");
+    attachment.set("expires_on","2099-01-01");
+    attachment.set("version",version(vehicle));
+    await success(await partner(`/fleet/records/${vehicle}/documents`,attachment));
+    const file=await partner(`/fleet/records/${vehicle}/documents/${lastDoc(vehicle).id}`);
+    expect(await file.text()).toContain("synthetic file");
+    expect(file.headers.get("content-disposition")).toMatch(/^attachment/);
+    expect((await partner(`/fleet/records/${vehicle}/submit`,new URLSearchParams({version:"1"}))).status).toBe(409);
+    await success(await partner(`/fleet/records/${vehicle}/submit`,new URLSearchParams({version:version(vehicle)})));
+    expect(row(vehicle).status).toBe("submitted");
+    expect(ops.sqlite.prepare("SELECT actor_role FROM ops_events WHERE action='resource.submit' AND resource_id=?").get(vehicle)?.actor_role).toBe("fleet");
+    await invite(fleet,"fleet@example.test");
+    expect((await partner("/fleet")).headers.get("location")).toBe("/fleet/login");
+    expect((await partner("/driver")).status).toBe(200);
+    await success(await post(`/ops/resource/${driver}/partner-account`,{action:"disable",reason:"End test access"}));
+    expect((await partner("/driver")).headers.get("location")).toBe("/driver/login");
+  });
   it("explains missing policy on HTML and JSON review failures without mutating records",async()=>{
     const id=await create("fleet",{name:'Missing policy <img src=x onerror=alert(1)>'});await success(await post(`/ops/resource/${id}/status`,{version:version(id),action:"submit",reason:"Submit fixture"}));
     const data={version:version(id),action:"approve",reason:"Check prerequisites"};const endpoint=`/ops/reviews/resource/${id}/status`;const before=await revision(ops.db);

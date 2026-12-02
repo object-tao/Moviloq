@@ -10,7 +10,7 @@ export async function revision(db: D1Database) {
   return row.revision;
 }
 export type Change = { sql: string; values: (string | number | null | ArrayBuffer)[] };
-export type Actor = { id: string; role: Role };
+export type Actor = { id: string; role: Role | "fleet" | "driver" };
 export const guard = "EXISTS (SELECT 1 FROM ops_meta WHERE id = 1 AND last_event_id = ?)";
 // Global revision is deliberately conservative for this small preparation workspace.
 // Read it BEFORE validation reads. The guarded D1 transaction then prevents TOCTOU

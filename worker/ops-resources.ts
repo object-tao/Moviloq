@@ -3,11 +3,13 @@ import { z } from "zod";
 import { can, resourceKinds, resourceSchemas, readiness, type ResourceKind, type ResourceRow, type DocumentRow } from "../shared/operations";
 import { resourceFields, parseFields } from "./ops-fields";
 import { db, view, actor, value, reason, requirePermission, pageNumber, type OpsEnv, type OpsContext } from "./ops-context";
-import { getResource, reviewContext, checkVersion, mutate, guard, OpsError } from "./ops-store";
+import { getResource, reviewContext, checkVersion, OpsError } from "./ops-store";
 import { h, t, label, link, badge, panel, table, page, form, field, fields, select, reasonField, submit, hidden, pagination, type View } from "./ops-view";
 import { resourceCreateDialog, resourceCreationLabels } from "./ops-resource-dialog";
 import { resourceReviewDialog } from "./ops-review-dialog";
 import { reviewIssues, reviewIssuesHtml } from "./ops-review-guidance";
+import { partnerAccountPanel } from "./ops-partner-accounts";
+import { storeResource, pairVehicle } from "./ops-resource-store";
 
 export const resourceRoutes = new Hono<OpsEnv>();
 const kindSchema = z.enum(resourceKinds);
@@ -60,7 +62,7 @@ resourceRoutes.get("/ops/resource/:id",async c=>{
     pairing=panel(t(v,["司机与车辆配对", "Driver pairing"]),form(v,`/ops/resource/${row.id}/pair`,hidden("version",row.version)+select(v,"driver_id",["选择司机（须资料就绪且车型匹配）", "Driver (ready records and matching class required)"],candidates,row.driver_id??"",["解除配对", "Unpair"])+reasonField(v)+submit(v,["保存配对", "Save pairing"])));
   }
   const events=(await db(c).prepare("SELECT action,actor_id,reason,created_at FROM ops_events WHERE resource_id = ? ORDER BY created_at DESC LIMIT 30").bind(row.id).all<{action:string;actor_id:string;reason:string;created_at:string}>()).results;
-  const history=panel(t(v,["最近 30 条操作", "Last 30 changes"]),table(v,[["操作", "Action"],["操作人", "Actor"],["原因", "Reason"],["时间（UTC）", "Time (UTC)"]],events.map(event=>[h(event.action),h(event.actor_id),h(event.reason),h(event.created_at)])));
+  const history=await partnerAccountPanel(c,row)+panel(t(v,["最近 30 条操作", "Last 30 changes"]),table(v,[["操作", "Action"],["操作人", "Actor"],["原因", "Reason"],["时间（UTC）", "Time (UTC)"]],events.map(event=>[h(event.action),h(event.actor_id),h(event.reason),h(event.created_at)])));
   return c.html(page(v,row.kind,row.name,(c.req.query("saved")==="1" ? `<div class="notice success" role="status">${h(t(v,["已保存，数据与操作日志已同步记录。", "Saved together with its audit record."]))}</div>` : "")+panel(t(v,["档案资料", "Record details"]),readinessHtml(v,row,context)+details,badge(v,row.status))+`<div id="submission">${review}</div><div id="documents">${panel(t(v,["资料附件与版本", "Documents and versions"]),docTable+upload)}</div><div id="pairing">${pairing}</div>`+history,t(v,["修改资料后需要重新审核；首次建档不启用司机账号或真实运输。", "Edits require a fresh review. Records do not enable driver accounts or live deliveries."]),link(`/ops/resources/${row.kind}`,t(v,["← 返回列表", "← Back to list"]),"button-link")));
 });
 async function saveResource(c: OpsContext, row?: ResourceRow) {
@@ -72,10 +74,7 @@ async function saveResource(c: OpsContext, row?: ResourceRow) {
     const paired=await db(c).prepare("SELECT id FROM ops_resources WHERE driver_id = ? OR (id = ? AND driver_id IS NOT NULL)").bind(row.id,row.id).first();
     if(paired) throw new OpsError("RELATION_CONFLICT");
   }
-  const registration=kind==="vehicle" && "registration" in input ? `${input.country}:${input.registration.trim().toUpperCase().replaceAll(/\s+/g,"")}` : null;
-  const id=row?.id ?? crypto.randomUUID();const at=new Date().toISOString();const status=row?.status==="suspended" ? "suspended" : row?.status==="approved" || row?.status==="submitted" ? "submitted" : row?.status ?? "draft";
-  const after={name,status,fleetId,data:input,version:(row?.version??0)+1};
-  await mutate(db(c),c.get("revision"),actor(c),{action:row?"resource.updated":"resource.created",type:kind,id,reason:why,before:row,after},[{sql:row ? `UPDATE ops_resources SET name=?,fleet_id=?,registration=?,data_json=?,status=?,version=version+1,updated_at=? WHERE id=? AND ${guard}` : `INSERT INTO ops_resources (name,fleet_id,registration,data_json,status,updated_at,id,kind,created_at) SELECT ?,?,?,?,?,?,?,?,? WHERE ${guard}`,values:row ? [name,fleetId,registration,JSON.stringify(input),status,at,id] : [name,fleetId,registration,JSON.stringify(input),status,at,id,kind,at]}]);
+  const id=await storeResource(db(c),c.get("revision"),actor(c),{kind,name,fleetId,input,why,row});
   if(!row&&value(c,"return_to")===`${kind}-list`) {
     const redirect=`/ops/resources/${kind}?created=1`;
     return c.req.header("Accept")==="application/json" ? c.json({redirect},201) : c.redirect(redirect,303);
@@ -86,13 +85,6 @@ resourceRoutes.post("/ops/resources/:kind/create",c=>saveResource(c));
 resourceRoutes.post("/ops/resource/:id/save",async c=>saveResource(c,await getResource(db(c),c.req.param("id"))));
 resourceRoutes.post("/ops/resource/:id/pair",async c=>{
   requirePermission(c,"resources:write");const row=await getResource(db(c),c.req.param("id"));checkVersion(row,value(c,"version"));const why=reason(c);const driverId=value(c,"driver_id") || null;
-  if(row.kind!=="vehicle")throw new OpsError("RELATION_CONFLICT");
-  if(driverId) {
-    const driver=await getResource(db(c),driverId);const context=await reviewContext(db(c),[row,driver]);
-    const data=JSON.parse(row.data_json);const driverData=JSON.parse(driver.data_json);
-    if(driver.kind!=="driver" || driver.fleet_id!==row.fleet_id || !driverData.vehicleClasses?.includes(data.vehicleClass) || readiness(row,context.documents,context.configs,context.peers).length || readiness(driver,context.documents,context.configs,context.peers).length)throw new OpsError("RELATION_CONFLICT");
-    if(await db(c).prepare("SELECT id FROM ops_resources WHERE driver_id = ? AND id != ?").bind(driverId,row.id).first())throw new OpsError("RELATION_CONFLICT");
-  }
-  await mutate(db(c),c.get("revision"),actor(c),{action:"vehicle.paired",type:"vehicle",id:row.id,reason:why,before:{driverId:row.driver_id},after:{driverId}},[{sql:`UPDATE ops_resources SET driver_id=?,version=version+1,updated_at=? WHERE id=? AND ${guard}`,values:[driverId,new Date().toISOString(),row.id]}]);
+  await pairVehicle(db(c),c.get("revision"),actor(c),row,driverId,why);
   return c.redirect(`/ops/resource/${row.id}?saved=1`,303);
 });

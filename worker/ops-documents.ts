@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { documentTypes, can, type DocumentRow } from "../shared/operations";
+import { documentTypes, can, type DocumentRow, type ResourceRow } from "../shared/operations";
 import { db, view, actor, value, reason, requirePermission, type OpsEnv } from "./ops-context";
-import { getResource, checkVersion, mutate, guard, docColumns, OpsError } from "./ops-store";
+import { getResource, checkVersion, mutate, guard, docColumns, OpsError, type Actor } from "./ops-store";
 import { h, t, label, link, badge, panel, page, form, reasonField, submit, hidden } from "./ops-view";
 
 export const documentRoutes = new Hono<OpsEnv>();
@@ -14,22 +14,26 @@ async function document(db: D1Database,id:string) {
 }
 documentRoutes.post("/ops/resource/:id/document",async c=>{
   requirePermission(c,"resources:write");const row=await getResource(db(c),c.req.param("id"));checkVersion(row,value(c,"version"));const why=reason(c);
-  const type=z.enum(documentTypes).parse(value(c,"document_type"));const expiry=dateSchema.parse(value(c,"expires_on"));
+  await storeDocument(db(c),c.get("revision"),actor(c),row,value(c,"document_type"),value(c,"expires_on"),c.get("body").file,why);
+  return c.redirect(`/ops/resource/${row.id}?saved=1`,303);
+});
+
+export async function storeDocument(database: D1Database, rev: number, author: Actor, row: ResourceRow, documentType: string, expiresOn: string, file: unknown, why: string) {
+  const type=z.enum(documentTypes).parse(documentType);const expiry=dateSchema.parse(expiresOn);
   if(expiry < new Date().toISOString().slice(0,10) || expiry > "2100-12-31")throw new OpsError("INVALID_INPUT");
-  const file=c.get("body").file;if(!(file instanceof File) || file.size<8 || file.size>524288)throw new OpsError("DOCUMENT_INVALID");
+  if(!(file instanceof File) || file.size<8 || file.size>524288)throw new OpsError("DOCUMENT_INVALID");
   const bytes=new Uint8Array(await file.arrayBuffer());
   const png=[137,80,78,71,13,10,26,10].every((byte,i)=>bytes[i]===byte);const jpeg=bytes[0]===255 && bytes[1]===216 && bytes[2]===255;const pdf=new TextDecoder().decode(bytes.slice(0,5))==="%PDF-";
   const mime=png?"image/png":jpeg?"image/jpeg":pdf?"application/pdf":null;
   if(!mime || file.type!==mime)throw new OpsError("DOCUMENT_INVALID");
-  const count=await db(c).prepare("SELECT (SELECT count(*) FROM ops_documents WHERE resource_id=?) AS count, coalesce(sum(byte_length),0) AS bytes FROM ops_documents").bind(row.id).first<{count:number;bytes:number}>();
+  const count=await database.prepare("SELECT (SELECT count(*) FROM ops_documents WHERE resource_id=?) AS count, coalesce(sum(byte_length),0) AS bytes FROM ops_documents").bind(row.id).first<{count:number;bytes:number}>();
   if(!count || count.count>=20 || count.bytes+file.size>50*1024*1024)throw new OpsError("DOCUMENT_LIMIT",413);
   const id=crypto.randomUUID();const at=new Date().toISOString();const filename=Array.from(file.name).map(character=>character.charCodeAt(0)<32||character.charCodeAt(0)===127||["/","\\"].includes(character)?"_":character).join("").slice(0,120) || `document.${png?"png":jpeg?"jpg":"pdf"}`;
-  await mutate(db(c),c.get("revision"),actor(c),{action:"document.submitted",type:"document",id:row.id,reason:why,after:{documentId:id,type,expiresOn:expiry,bytes:file.size}},[
-    {sql:`INSERT INTO ops_documents (id,resource_id,document_type,expires_on,filename,mime_type,byte_length,sha256,content,created_at,updated_at,sequence) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${guard}`,values:[id,row.id,type,expiry,filename,mime,file.size,createHash("sha256").update(bytes).digest("hex"),bytes.buffer,at,at,c.get("revision")+1]},
+  await mutate(database,rev,author,{action:"document.submitted",type:"document",id:row.id,reason:why,after:{documentId:id,type,expiresOn:expiry,bytes:file.size}},[
+    {sql:`INSERT INTO ops_documents (id,resource_id,document_type,expires_on,filename,mime_type,byte_length,sha256,content,created_at,updated_at,sequence) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${guard}`,values:[id,row.id,type,expiry,filename,mime,file.size,createHash("sha256").update(bytes).digest("hex"),bytes.buffer,at,at,rev+1]},
     {sql:`UPDATE ops_resources SET status=CASE WHEN status IN ('approved','submitted','needs_info','rejected') THEN 'submitted' ELSE status END,version=version+1,updated_at=? WHERE id=? AND ${guard}`,values:[at,row.id]},
   ]);
-  return c.redirect(`/ops/resource/${row.id}?saved=1`,303);
-});
+}
 documentRoutes.get("/ops/document/:id",async c=>{
   requirePermission(c,"resources:read");const doc=await document(db(c),c.req.param("id"));const row=await getResource(db(c),doc.resource_id);const v=view(c);
   const preview=doc.mime_type.startsWith("image/")?`<div class="pad"><img class="doc-image" src="/ops/document/${doc.id}/file" alt="${h(doc.filename)}"></div>`:`<div class="pad">${link(`/ops/document/${doc.id}/file`,t(v,["下载 PDF 核验（私密文件）", "Download PDF for review (private file)"]),"button-link")}</div>`;
