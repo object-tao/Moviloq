@@ -39,7 +39,7 @@ export function partnerPortal(kind: PartnerKind) {
     const { name, options } = cookie(c,type);
     setCookie(c,name,data,{ ...options,maxAge });
   };
-  routes.use("*",secureHeaders({ referrerPolicy: "no-referrer", xFrameOptions: "DENY", contentSecurityPolicy: {
+  routes.use("*",secureHeaders({ referrerPolicy: "same-origin", xFrameOptions: "DENY", contentSecurityPolicy: {
     defaultSrc: ["'none'"], styleSrc: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'none'"],
   } }));
   routes.get("/styles.css", c => {

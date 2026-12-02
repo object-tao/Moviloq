@@ -91,8 +91,19 @@ try {
   await page.getByText("确认删除这份草稿？", { exact: true }).waitFor();
   await page.getByRole("button", { name: "删除", exact: true }).click();
   await page.getByRole("heading", { name: "下一趟运输，从这里开始。", exact: true }).waitFor();
+  for (const role of ["driver", "fleet"]) {
+    const activate = `${origin}/${role}/activate`;
+    await page.goto(activate);
+    await page.locator('[name="email"]').fill(`preview-${role}@example.test`);
+    await page.locator('[name="code"]').fill("0".repeat(64));
+    await page.locator('[name="password"]').fill("A synthetic browser test password");
+    const submission = page.waitForResponse(response => response.url() === activate && response.request().method() === "POST");
+    await page.getByRole("button", { name: "激活", exact: true }).click();
+    assert.equal((await submission).status(), 401, "A same-origin browser form must reach invitation validation");
+    await page.getByRole("alert").filter({ hasText: "无法激活" }).waitFor();
+  }
   assert.deepEqual(errors, [], "Uncaught browser errors");
-  console.log("Browser verified: multistop reorder, capacity errors, save/reload/edit/delete, language preservation, browser isolation and 320–1440px layouts.");
+  console.log("Browser verified: booking, draft isolation, responsive layouts and partner activation forms.");
 } finally {
   await browser.close();
 }
