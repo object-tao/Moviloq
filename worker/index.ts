@@ -5,6 +5,8 @@ import { configuredSettings, publishedConfigs, configuredVehicles, publishedRout
 import { drafts, expireDrafts, type DraftBindings } from "./drafts";
 import { customerAuth, expireCustomerAuth } from "./customer-auth";
 import { customerWorkspace } from "./customer-workspace";
+import { partnerPortal } from "./partner-portals";
+import { expirePartnerSessions } from "./partner-auth";
 
 type Bindings = DraftBindings;
 
@@ -14,6 +16,8 @@ app.use("/api/*", secureHeaders());
 app.route("/api/drafts", drafts);
 app.route("/api/customer", customerAuth);
 app.route("/api/account", customerWorkspace);
+app.route("/driver", partnerPortal("driver"));
+app.route("/fleet", partnerPortal("fleet"));
 
 app.get("/api/health", async (context) => {
   if (context.env.DB) await context.env.DB.prepare("SELECT 1 FROM visitor_sessions LIMIT 1").all();
@@ -81,5 +85,6 @@ export default {
   scheduled: (_event: ScheduledController, env: Bindings, ctx: ExecutionContext) => {
     ctx.waitUntil(expireDrafts(env));
     ctx.waitUntil(expireCustomerAuth(env));
+    ctx.waitUntil(expirePartnerSessions(env.DB));
   },
 };

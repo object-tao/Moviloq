@@ -10,6 +10,7 @@ import { configRoutes } from "./ops-configs";
 import { staffRoutes } from "./ops-staff";
 import { reviewRoutes } from "./ops-reviews";
 import { transportRoutes } from "./ops-transport";
+import { partnerAccountRoutes } from "./ops-partner-accounts";
 import { ReviewBlockedError, reviewIssuesHtml } from "./ops-review-guidance";
 import { db, view, requirePermission, pageNumber, type OpsEnv, type OpsContext } from "./ops-context";
 import { revision, readyCounts, OpsError, publicError } from "./ops-store";
@@ -65,6 +66,7 @@ operations.get("/ops/audit",async c=>{
 });
 operations.route("/",resourceRoutes);operations.route("/",documentRoutes);operations.route("/",reviewRoutes);operations.route("/",configRoutes);operations.route("/",settingsRoutes);operations.route("/",staffRoutes);
 operations.route("/", transportRoutes);
+operations.route("/", partnerAccountRoutes);
 operations.onError((error,c)=>{
   const isConstraint=error.message.includes("UNIQUE constraint failed");const known=error instanceof OpsError || error instanceof ZodError || isConstraint;
   const code=error instanceof OpsError?error.code:isConstraint?"DUPLICATE_RECORD":error instanceof ZodError?"INVALID_INPUT":"OPERATIONS_UNAVAILABLE";

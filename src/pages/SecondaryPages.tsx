@@ -22,9 +22,9 @@ const infoContent = {
   },
   partners: {
     eyebrow: ["Delivery partners", "承运合作伙伴"],
-    title: ["Choose the jobs that fit your day and vehicle.", "选择适合你时间和车辆的订单。"],
-    body: ["Join the Frankfurt pilot as an independent delivery partner or a verified fleet.", "以独立承运人或认证车队身份加入法兰克福试运营。"],
-    bullets: [["Clear job and earnings details", "清楚的订单与收入信息"], ["Your choice to accept or decline", "自主接受或拒绝订单"], ["Driver, vehicle and document verification", "司机、车辆与证件审核"]]
+    title: ["Manage your driver or fleet profile.", "管理司机与车队资料。"],
+    body: ["Activate your partner account using the code from Moviloq.", "使用 Moviloq 发放的一次性激活码开通合作方账号。"],
+    bullets: [["Maintain contact and vehicle details", "维护联系方式和车辆资料"], ["Upload and update documents", "上传及更新证件"], ["Follow your review status", "跟踪审核状态"]]
   },
   help: {
     eyebrow: ["Help centre", "帮助中心"],
@@ -50,8 +50,13 @@ export function InfoPage({ kind }: { kind: InfoKind }) {
           <h1>{content.title[index]}</h1>
           <p>{content.body[index]}</p>
           <div className="simple-actions">
-            <Link to={kind === "partners" ? "/login" : "/book"} className="button">{kind === "partners" ? (zh ? "开始申请" : "Start an application") : (zh ? "获取估价" : "Get an estimate")}<ArrowIcon /></Link>
-            <a href="mailto:hello@moviloq.com" className="button button--ghost">{zh ? "联系我们" : "Contact us"}</a>
+            {kind === "partners" ? <>
+              <a href="/driver" className="button">{zh ? "司机登录" : "Driver sign-in"}<ArrowIcon /></a>
+              <a href="/fleet" className="button button--ghost">{zh ? "车队登录" : "Fleet sign-in"}</a>
+            </> : <>
+              <Link to="/book" className="button">{zh ? "获取估价" : "Get an estimate"}<ArrowIcon /></Link>
+              <a href="mailto:hello@moviloq.com" className="button button--ghost">{zh ? "联系我们" : "Contact us"}</a>
+            </>}
           </div>
         </div>
         <div className="simple-card">

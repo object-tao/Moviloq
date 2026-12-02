@@ -10,7 +10,7 @@
   },
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/driver", "/driver/*", "/fleet", "/fleet/*"]
   },
   "vars": { "ENVIRONMENT": "development" },
   "d1_databases": [{ "binding": "DB", "database_name": "moviloq", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],

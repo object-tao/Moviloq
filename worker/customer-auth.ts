@@ -23,7 +23,7 @@ function sessionCookie(url: URL) {
   return { name, options: { path: "/", httpOnly: true, sameSite: "Strict" as const, secure } };
 }
 
-async function countAttempt(db: D1Database, key: string, maximum: number, at: number) {
+export async function countAttempt(db: D1Database, key: string, maximum: number, at: number) {
   const attempt = await db.prepare(`
     INSERT INTO customer_login_limits (key, count, expires_at) VALUES (?, 1, ?)
     ON CONFLICT(key) DO UPDATE SET

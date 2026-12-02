@@ -38,6 +38,16 @@ async function verify() {
   assert.equal(booking.status, 200, "Direct booking navigation status");
   assert.match(await booking.text(), /<title>Moviloq/);
 
+  for (const portal of ["driver", "fleet"]) {
+    const workspace = await get(`/${portal}`, { redirect: "manual", headers: { Accept: "text/html" } });
+    assert.equal(workspace.status, 303, `${portal} workspace must require authentication`);
+    assert.equal(workspace.headers.get("location"), `/${portal}/login`);
+    const login = await get(`/${portal}/login`, { headers: { Accept: "text/html" } });
+    assert.equal(login.status, 200);
+    assert.match(await login.text(), new RegExp(`action="/${portal}/login"`));
+    assert.match(login.headers.get("cache-control") ?? "", /no-store/);
+  }
+
   const quoted = await get("/api/quotes", {
     method: "POST",
     headers: { "content-type": "application/json" },
