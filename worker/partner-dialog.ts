@@ -76,7 +76,8 @@ const script = `(() => {
       });
       const result = await response.json();
       if (!response.ok || !result.saved) return showError(result.message || dialog.dataset.failed);
-      const current = new URL(window.location.href);
+      const current = new URL(result.redirect || window.location.href, window.location.href);
+      if (current.origin !== window.location.origin) return showError(dialog.dataset.failed);
       current.searchParams.set('saved', '1');
       window.location.assign(current);
       saved = true;

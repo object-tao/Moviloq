@@ -48,7 +48,7 @@ export function createAdminApp() {
   app.get("/ops.css", c => c.body(opsCss + opsNavigationCss + resourceDialogCss + resourceReviewCss + reviewGuidanceCss + settingsDialogCss, 200, { "Content-Type": "text/css; charset=utf-8" }));
   app.get("/robots.txt", c => c.text("User-agent: *\nDisallow: /\n"));
   app.get("/favicon.ico", c => c.body(null, 204));
-  app.get("/api/health", c => c.json({ service: "moviloq-admin", authentication: "password", configured: !!c.env.ADMIN_DB && /^[a-f0-9]{64}$/.test(c.env.ADMIN_AUTH_SECRET ?? ""), businessDataConnected: !!c.env.OPS_DB, businessOperationsEnabled: !!c.env.OPS_DB, liveOrdersEnabled: false, paymentsEnabled: false, release: "operations-phase-one" }));
+  app.get("/api/health", c => c.json({ service: "moviloq-admin", authentication: "password", configured: !!c.env.ADMIN_DB && /^[a-f0-9]{64}$/.test(c.env.ADMIN_AUTH_SECRET ?? ""), businessDataConnected: !!c.env.OPS_DB, businessOperationsEnabled: !!c.env.OPS_DB, liveOrdersEnabled: !!c.env.OPS_DB, paymentsEnabled: false, release: "orders-phase-one" }));
   app.use("*", async (c, next) => {
     if (!c.env.ADMIN_DB || !/^[a-f0-9]{64}$/.test(c.env.ADMIN_AUTH_SECRET ?? "")) return c.req.path.startsWith("/api/")
       ? c.json({ error: "ADMIN_NOT_CONFIGURED" }, 503) : c.html(unavailableHtml, 503);
@@ -116,7 +116,7 @@ export function createAdminApp() {
   app.get("/api/admin/session", async c => {
     const row = await c.env.ADMIN_DB!.prepare("SELECT role FROM admin_users WHERE id=?").bind(c.get("session").user_id).first<{role:Role}>();
     if(!row || !roles.includes(row.role)) return c.json({error:"FORBIDDEN"},403);
-    return c.json({ role: row.role, permissions: c.get("session").must_change_password ? ["admin:password:change"] : ["admin:readiness:read", "admin:password:change", ...(c.env.OPS_DB ? permissionsFor(row.role) : [])], passwordChangeRequired: !!c.get("session").must_change_password, businessOperationsEnabled: !!c.env.OPS_DB && !c.get("session").must_change_password, liveOrdersEnabled: false, paymentsEnabled: false });
+    return c.json({ role: row.role, permissions: c.get("session").must_change_password ? ["admin:password:change"] : ["admin:readiness:read", "admin:password:change", ...(c.env.OPS_DB ? permissionsFor(row.role) : [])], passwordChangeRequired: !!c.get("session").must_change_password, businessOperationsEnabled: !!c.env.OPS_DB && !c.get("session").must_change_password, liveOrdersEnabled: !!c.env.OPS_DB, paymentsEnabled: false });
   });
   app.route("/", operations);
   app.get("/", c => c.html(readyHtml(csrf(c))));

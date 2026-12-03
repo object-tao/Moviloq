@@ -5,6 +5,9 @@ export async function storeResource(db: D1Database, rev: number, actor: Actor, c
   kind: ResourceKind; name: string; fleetId: string | null; input: ResourceData; why: string; row?: ResourceRow;
 }) {
   const { kind, name, fleetId, input, why, row } = change;
+  if(row && row.fleet_id!==fleetId && await db.prepare(`SELECT id FROM transport_orders
+    WHERE (driver_id=? OR vehicle_id=?) AND status IN ('awaiting_driver','awaiting_pickup','at_pickup','in_transit') LIMIT 1`)
+    .bind(row.id,row.id).first()) throw new OpsError("ORDER_ACTIVE_ASSIGNMENT",409);
   const registration = kind === "vehicle" && "registration" in input
     ? `${input.country}:${input.registration.trim().toUpperCase().replaceAll(/\s+/g,"")}` : null;
   const id = row?.id ?? crypto.randomUUID();

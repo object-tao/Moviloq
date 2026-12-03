@@ -10,6 +10,7 @@ import { configRoutes } from "./ops-configs";
 import { staffRoutes } from "./ops-staff";
 import { reviewRoutes } from "./ops-reviews";
 import { transportRoutes } from "./ops-transport";
+import { orderRoutes } from "./ops-orders";
 import { partnerAccountRoutes } from "./ops-partner-accounts";
 import { ReviewBlockedError, reviewIssuesHtml } from "./ops-review-guidance";
 import { db, view, requirePermission, pageNumber, type OpsEnv, type OpsContext } from "./ops-context";
@@ -39,7 +40,7 @@ export async function summary(c:OpsContext) {
   const counts=await db(c).prepare("SELECT kind,status,count(*) AS n FROM ops_resources GROUP BY kind,status").all<{kind:string;status:string;n:number}>();
   const pending=await db(c).prepare(`SELECT count(*) AS n FROM ops_documents d WHERE d.status='submitted' AND ${latestDocument}`).first<{n:number}>();
   const expiry=await db(c).prepare(`SELECT count(*) AS n FROM ops_documents d WHERE d.expires_on<=? AND d.status='approved' AND ${latestDocument}`).bind(new Date(Date.now()+30*86400000).toISOString().slice(0,10)).first<{n:number}>();
-  return {resources:counts.results,ready:await readyCounts(db(c)),pendingDocuments:pending?.n??0,expiringDocuments:expiry?.n??0,liveOrdersEnabled:false,paymentsEnabled:false,asOf:new Date().toISOString()};
+  return {resources:counts.results,ready:await readyCounts(db(c)),pendingDocuments:pending?.n??0,expiringDocuments:expiry?.n??0,liveOrdersEnabled:true,paymentsEnabled:false,asOf:new Date().toISOString()};
 }
 operations.get("/",async(c,next)=>{
   if(!c.env.OPS_DB)return next();requirePermission(c,"resources:read");const v=view(c);const info=await summary(c);
@@ -50,7 +51,7 @@ operations.get("/",async(c,next)=>{
   const todo=panel(t(v,["审核与补件待办", "Review & information requests"]),table(v,[["档案", "Record"],["类型", "Type"],["状态", "Status"]],rows.results.map(row=>[link(`/ops/reviews/resource/${row.id}`,row.name),h(label(v,row.kind)),badge(v,row.status)])),link("/ops/reviews",t(v,["全部审核 →", "All reviews →"])));
   const expiring=await db(c).prepare(`SELECT d.id,d.filename,d.expires_on,r.name FROM ops_documents d JOIN ops_resources r ON r.id=d.resource_id WHERE d.expires_on<=? AND d.status='approved' AND ${latestDocument} ORDER BY d.expires_on LIMIT 12`).bind(new Date(Date.now()+30*86400000).toISOString().slice(0,10)).all<{id:string;filename:string;expires_on:string;name:string}>();
   const expiry=panel(`${t(v,["到期提醒（未来 30 天及已过期）", "Expiry alerts (next 30 days and overdue)"])} · ${info.expiringDocuments}`,table(v,[["档案 / 文件", "Record / document"],["有效至", "Valid through"]],expiring.results.map(row=>[`${h(row.name)}<br>${link(`/ops/document/${row.id}`,row.filename)}`,h(row.expires_on)])));
-  const intro=`<div class="notice"><strong>${h(t(v,["先准备运力，再开放业务", "Prepare your network before opening for business"]))}</strong><p>${h(t(v,["可录入车队、司机和车辆，审核资料并配置开发估价。订单、司机接单与收付款尚未开放。首次审核前，管理员需先发布当地确认的审核清单。", "Add fleets, drivers and vehicles, review documents, and configure preview estimates. Orders, driver acceptance and payments remain off. The owner must publish locally confirmed document policies before approving records."]))}</p></div>`;
+  const intro=`<div class="notice"><strong>${h(t(v,["受理需求与管理履约", "Manage transport requests and fulfilment"]))}</strong><p>${h(t(v,["在运输需求中发出正式报价，客户确认后即可发布订单。已满足资质和车辆条件的合作方可接单。", "Issue a formal quote from a transport request. Publish after customer confirmation so eligible partners can accept and fulfil the order."]))}</p></div>`;
   return c.html(page(v,"home",t(v,["今天的运营工作台", "Your operations workspace"]),metrics+intro+`<div class="two-col">${todo}${expiry}</div>`,t(v,["从真实合作资料开始。所有待办与统计都来自数据库，不包含模拟订单。", "Start with real partner records. All tasks and metrics come from stored data, not simulated orders."]),can(v.role,"resources:write")?link("/ops/resources/fleet/new",t(v,["＋ 添加合作车队", "+ Add a partner fleet"]),"button-link"):""));
 });
 operations.get("/ops/language/:language",c=>{
@@ -66,6 +67,7 @@ operations.get("/ops/audit",async c=>{
 });
 operations.route("/",resourceRoutes);operations.route("/",documentRoutes);operations.route("/",reviewRoutes);operations.route("/",configRoutes);operations.route("/",settingsRoutes);operations.route("/",staffRoutes);
 operations.route("/", transportRoutes);
+operations.route("/", orderRoutes);
 operations.route("/", partnerAccountRoutes);
 operations.onError((error,c)=>{
   const isConstraint=error.message.includes("UNIQUE constraint failed");const known=error instanceof OpsError || error instanceof ZodError || isConstraint;

@@ -15,7 +15,7 @@ export const resourceRoutes = new Hono<OpsEnv>();
 const kindSchema = z.enum(resourceKinds);
 export function readinessHtml(v: View, row: ResourceRow, data: { documents: DocumentRow[]; configs: Awaited<ReturnType<typeof reviewContext>>["configs"]; peers: ResourceRow[] }, forApproval = false) {
   const issues=reviewIssues(v,row,data,forApproval);
-  return `<div class="readiness">${issues.length ? `<strong>${h(t(v,["尚需处理以下条件", "Resolve the following requirements"]))}</strong>${reviewIssuesHtml(issues)}` : `<strong>${h(t(v,forApproval&&row.status!=="approved"?["审核前置条件已满足，等待审核决定。","Prerequisites met; awaiting a review decision."]:["资料已就绪", "Records ready"]))}</strong>`}<div class="muted">${h(t(v,["资料状态不代表已开通司机账号或正式接单。", "Readiness does not create an account or enable live jobs."]))}</div></div>`;
+  return `<div class="readiness">${issues.length ? `<strong>${h(t(v,["尚需处理以下条件", "Resolve the following requirements"]))}</strong>${reviewIssuesHtml(issues)}` : `<strong>${h(t(v,forApproval&&row.status!=="approved"?["审核前置条件已满足，等待审核决定。","Prerequisites met; awaiting a review decision."]:["资料已就绪", "Records ready"]))}</strong>`}<div class="muted">${h(t(v,["接单时会同时检查账号、证件、车型及运输时段。", "Order acceptance also checks the account, documents, vehicle class and transport window."]))}</div></div>`;
 }
 resourceRoutes.get("/ops/resources/:kind", async c => {
   requirePermission(c,"resources:read"); const v=view(c); const kind=kindSchema.parse(c.req.param("kind")); const num=pageNumber(c);

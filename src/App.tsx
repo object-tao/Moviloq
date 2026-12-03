@@ -6,6 +6,7 @@ import { HomePage } from "./pages/HomePage";
 import { InfoPage, LegalPage, LoginPage, TrackPage } from "./pages/SecondaryPages";
 import { CustomerDraftsPage, CustomerLayout, CustomerOverviewPage, CustomerQuotesPage, CustomerRequestDetail, CustomerRequestsPage } from "./pages/CustomerArea";
 import { CustomerAddressesPage, CustomerProfilePage } from "./pages/CustomerSettings";
+import { CustomerOrderDetail, CustomerOrders } from "./pages/CustomerOrders";
 import { useCustomerSession } from "./lib/customer-session";
 
 function PublicBooking() {
@@ -28,6 +29,8 @@ export default function App() {
         <Route path="quotes" element={<CustomerQuotesPage />} />
         <Route path="requests" element={<CustomerRequestsPage />} />
         <Route path="requests/:id" element={<CustomerRequestDetail />} />
+        <Route path="orders" element={<CustomerOrders />} />
+        <Route path="orders/:id" element={<CustomerOrderDetail />} />
         <Route path="addresses" element={<CustomerAddressesPage />} />
         <Route path="profile" element={<CustomerProfilePage />} />
         <Route path="*" element={<Navigate to="/account" replace />} />

@@ -8,6 +8,7 @@ import { readRequestEvents, readTransportRequest, recordRequestAction, type Requ
 import { configuredSettings, publishedConfigs } from "./public-config";
 import { OpsError } from "./ops-store";
 import { field, form, h, hidden, label, link, page, pagination, panel, select, submit, table, t } from "./ops-view";
+import { findRequestOrder } from "./transport-order-store";
 
 export const transportRoutes = new Hono<OpsEnv>();
 const path = "/ops/transport-requests";
@@ -48,6 +49,9 @@ transportRoutes.get(`${path}/:id`, async c => {
   if (!row) throw new OpsError("NOT_FOUND", 404);
   const item = readTransportRequest(row);
   const { booking, estimate } = item;
+  const order=await findRequestOrder(database,row.id);
+  const orderAction=order ? link(`/ops/orders/${order.id}`,t(v,["查看订单","View order"]),"button-link")
+    : row.status!=="withdrawn" ? link(`/ops/order-quotes/${row.id}`,t(v,["发出正式报价","Create formal quote"]),"button-link") : "";
   const { countries } = configuredSettings(await publishedConfigs(database));
   const pairs: [string, unknown][] = [
     [t(v, ["客户","Customer"]), [row.display_name, row.email, row.phone_e164].filter(Boolean).join(" · ")],
@@ -85,7 +89,7 @@ transportRoutes.get(`${path}/:id`, async c => {
       submit(v, ["要求补充资料","Request more information"], "status", "needs_info") + " " +
       submit(v, ["发送回复","Send reply"], "status", "answered")));
   return c.html(page(v, "transport-requests", row.reference, panel(t(v, ["运输资料","Transport details"]), details) +
-    panel(t(v, ["往来记录","Conversation"]), messages) + reply, "", link(path, t(v, ["返回运输需求","Back to requests"]), "button-link")));
+    panel(t(v, ["往来记录","Conversation"]), messages) + reply, "", orderAction+" "+link(path, t(v, ["返回运输需求","Back to requests"]), "button-link")));
 });
 
 transportRoutes.post(`${path}/:id/reply`, async c => {

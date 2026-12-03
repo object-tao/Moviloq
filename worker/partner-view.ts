@@ -76,7 +76,7 @@ export const partnerCss = opsCss + `
   }
 `;
 
-export type PartnerView = FormView & { root: string };
+export type PartnerView = FormView & { root: string; fleetMember?: boolean };
 
 export function partnerPage(v: PartnerView, kind: PartnerKind, title: string, content: string, options: {
   email?: string; section?: string; action?: string; notice?: string; description?: string;
@@ -86,6 +86,8 @@ export function partnerPage(v: PartnerView, kind: PartnerKind, title: string, co
   const navItems: [string, Label][] = [["", resourceTitle[kind]], ["/documents", documentTitle]];
   if (kind === "fleet") navItems.push(["/drivers", memberTitle.driver], ["/vehicles", memberTitle.vehicle]);
   else navItems.push(["/membership", membershipTitle]);
+  if(!v.fleetMember) navItems.push(["/order-pool",["可接订单","Available orders"]]);
+  navItems.push(["/orders",v.fleetMember ? ["我的任务","My assignments"] : ["我的订单","My orders"]]);
   const brand = `<a class="brand" href="${root || "/"}"><span class="mark" aria-hidden="true">M</span>Moviloq</a>`;
   const nav = `<aside class="partner-sidebar">${brand}<h2 id="workspace-navigation">${h(t(v,partnerTitle[kind]))}</h2>
     <nav class="partner-nav" aria-labelledby="workspace-navigation">${navItems.map(([path, name]) =>
