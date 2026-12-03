@@ -63,12 +63,12 @@ describe("operations preparation",()=>{
     const driverCode=await invite(driver,"driver@example.test");
     const publicOrigin="https://moviloq.com";
     const partnerCookies=new Map<string,string>();
-    async function partner(path:string,body?:URLSearchParams|FormData,requestOrigin=publicOrigin) {
+    async function partner(path:string,body?:URLSearchParams|FormData,requestOrigin=publicOrigin,accept="") {
       const kind=path.split("/")[1];
       const cookie=[...partnerCookies].filter(([key])=>key.startsWith(`__Secure-moviloq-${kind}-`)).map(([key,value])=>`${key}=${value}`).join("; ");
       if(body && !body.has("csrf")) body.set("csrf",partnerCookies.get(`__Secure-moviloq-${kind}-csrf`) ?? "");
       const response=await publicApp.fetch(new Request(publicOrigin+path,{
-        method:body?"POST":"GET",headers:{Cookie:cookie,...(body?{Origin:requestOrigin}:{})},body,
+        method:body?"POST":"GET",headers:{Cookie:cookie,...(body?{Origin:requestOrigin}:{}),Accept:accept},body,
       }),{DB:ops.db,ENVIRONMENT:"production"});
       for(const entry of response.headers.getSetCookie()){
         const [pair]=entry.split(";");
@@ -86,8 +86,32 @@ describe("operations preparation",()=>{
       expect((await partner(`/${kind}/activate`,data())).status).toBe(401);
       expect((await partner(`/${kind}/login`,data())).headers.get("location")).toBe(`/${kind}`);
     }
-    expect((await (await partner("/fleet/drivers")).text())).toContain("Driver Portal A");
-    expect((await (await partner("/fleet/drivers")).text())).not.toContain("Driver Portal B");
+    const list=await partner("/fleet/drivers");
+    const listHtml=await list.text();
+    expect(list.headers.get("content-security-policy")).toMatch(/script-src 'sha256-/);
+    expect(listHtml).toContain('href="/fleet/drivers" aria-current="page"');
+    expect(listHtml).toContain("/fleet/drivers/new");
+    expect(listHtml).toContain(`/fleet/records/${driver}/forms/edit`);
+    expect(listHtml).toContain("Driver Portal A");
+    expect(listHtml).not.toContain("Driver Portal B");
+    const fragment=async(path:string)=>partner(path,undefined,publicOrigin,"application/json");
+    const editResponse=await fragment(`/fleet/records/${driver}/forms/edit`);
+    expect(editResponse.status).toBe(200);
+    const edit=await editResponse.json() as {form:string};
+    expect(edit.form).toContain('value="Driver Portal A"');
+    expect(edit.form).not.toContain('name="fleet_id"');
+    expect((await fragment(`/fleet/records/${otherDriver}/forms/edit`)).status).toBe(404);
+    expect((await fragment("/driver/forms/edit")).status).toBe(200);
+    expect((await partner("/driver/documents")).status).toBe(200);
+    expect((await partner("/driver/membership")).status).toBe(200);
+    const stale=await partner(`/fleet/records/${driver}/save`,new URLSearchParams({version:"0"}),publicOrigin,"application/json");
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({error:"VERSION_CONFLICT",message:expect.any(String)});
+    const updated=await partner(`/fleet/records/${driver}/save`,new URLSearchParams({
+      version:version(driver),name:"Updated Portal Driver",vehicleClasses:"transporter",
+    }),publicOrigin,"application/json");
+    expect(await updated.json()).toEqual({saved:true});
+    expect(row(driver).name).toBe("Updated Portal Driver");
     expect((await partner(`/fleet/records/${otherDriver}/documents/${docId}`)).status).toBe(404);
     expect((await partner(`/fleet/records/${otherDriver}/save`,new URLSearchParams({name:"Other"}))).status).toBe(404);
     expect((await partner(`/driver/records/${fleet}`)).status).toBe(404);
