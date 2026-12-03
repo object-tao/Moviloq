@@ -12,8 +12,9 @@ import { storeDocument } from "./ops-documents";
 import { parseFields } from "./ops-fields";
 import { pairVehicle, storeResource } from "./ops-resource-store";
 import { checkVersion, getResource, guard, mutate, OpsError, publicError, reviewContext, revision } from "./ops-store";
-import { badge, errors, form, h, hidden, label, link, pagination, panel, submit, t, table, type FormView } from "./ops-view";
-import { canSubmitResource, documentPanel, memberTitle, pairingPanel, partnerCss, partnerFields, partnerPage, profileForm, resourceTitle, signInForm } from "./partner-view";
+import { badge, errors, h, hidden, label, link, pagination, panel, t, table, type FormView } from "./ops-view";
+import { canSubmitResource, documentPanel, documentTitle, membershipTitle, memberTitle, pairingForm, partnerCss, partnerFields, partnerForm, partnerPage, profileDetails, profileForm, resourceTitle, signInForm, uploadForm } from "./partner-view";
+import { dialogLink, partnerDialogHash } from "./partner-dialog";
 
 type PartnerEnv = { Bindings: DraftBindings; Variables: { v: FormView; body: OpsBody; rev: number; account: { id: string; email: string }; self: ResourceRow } };
 type Portal = Context<PartnerEnv>;
@@ -25,6 +26,8 @@ const value = (c: Portal, name: string) => {
 const savedMessage = ["已保存。", "Saved."] as const;
 const validName = z.string().trim().min(2).max(160);
 const memberKinds = ["driver", "vehicle"] as const;
+const wantsJson = (c: Portal) => c.req.header("Accept") === "application/json";
+const formTasks = z.enum(["edit","upload","review","pair"]);
 
 export function partnerPortal(kind: PartnerKind) {
   const routes = new Hono<PartnerEnv>();
@@ -41,6 +44,7 @@ export function partnerPortal(kind: PartnerKind) {
   };
   routes.use("*",secureHeaders({ referrerPolicy: "same-origin", xFrameOptions: "DENY", contentSecurityPolicy: {
     defaultSrc: ["'none'"], styleSrc: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"], baseUri: ["'none'"],
+    scriptSrc: [`'${partnerDialogHash}'`], connectSrc: ["'self'"],
   } }));
   routes.get("/styles.css", c => {
     c.header("Cache-Control","public, max-age=3600");
@@ -61,7 +65,10 @@ export function partnerPortal(kind: PartnerKind) {
       if (c.req.header("Origin") !== url.origin) throw new OpsError("INVALID_CSRF",403);
       const contentType = c.req.header("Content-Type") ?? "";
       if (!contentType.startsWith("application/x-www-form-urlencoded") && !contentType.startsWith("multipart/form-data")) throw new OpsError("INVALID_INPUT");
-      const limiter = bodyLimit({maxSize: c.req.path.endsWith("/documents") ? 540000 : 16384});
+      const limiter = bodyLimit({
+        maxSize: c.req.path.endsWith("/documents") ? 540000 : 16384,
+        onError: () => { throw new OpsError("DOCUMENT_INVALID",413); },
+      });
       return limiter(c, async () => {
         c.set("body",await c.req.parseBody({all:true}));
         if (!equalToken(value(c,"csrf"),existing)) throw new OpsError("INVALID_CSRF",403);
@@ -114,7 +121,8 @@ export function partnerPortal(kind: PartnerKind) {
   routes.use("*",async(c,next)=>{
     if (c.req.method === "POST") c.set("rev",await revision(db(c)));
     const account = await partnerIdentity(db(c),kind,read(c,"session"));
-    if (!account) return c.redirect(`${root}/login`,303);
+    if (!account) return wantsJson(c) ? c.json({ error:"AUTHENTICATION_REQUIRED",
+      message:t(c.get("v"),["登录已过期。请重新登录后继续。","Sign-in expired. Sign in again to continue."]) },401) : c.redirect(`${root}/login`,303);
     c.set("account",account);
     c.set("self",await getResource(db(c),account.id));
     return next();
@@ -129,76 +137,118 @@ export function partnerPortal(kind: PartnerKind) {
     if (!row) throw new OpsError("NOT_FOUND",404);
     return row;
   }
+  const writable = (c: Portal, row?: ResourceRow) => row?.status !== "suspended" && c.get("self").status !== "suspended";
   function assertWritable(c: Portal, row?: ResourceRow) {
-    if (row?.status === "suspended" || c.get("self").status === "suspended") throw new OpsError("INVALID_TRANSITION");
-    if (row) checkVersion(row,value(c,"version"));
+    if (!writable(c,row)) throw new OpsError("INVALID_TRANSITION");
+    if (row && c.req.method === "POST") checkVersion(row,value(c,"version"));
   }
   const recordPath = (c: Portal, row: ResourceRow) => row.id === c.get("self").id ? root : `${root}/records/${encodeURIComponent(row.id)}`;
   const section = (c: Portal, row: ResourceRow) => row.id === c.get("self").id ? "" : row.kind === "driver" ? "/drivers" : "/vehicles";
-  async function details(c: Portal, id?: string) {
+  const documentsPath = (path: string) => path === root ? root+"/documents" : path;
+  const saved = (c: Portal, path: string) => wantsJson(c) ? c.json({saved:true}) : c.redirect(path+"?saved=1",303);
+  const notice = (c: Portal) => c.req.query("saved")==="1" ? t(c.get("v"),savedMessage) : undefined;
+  function showForm(c: Portal, title: string, body: string, active: string, back: string) {
+    if (wantsJson(c)) return c.json({title,form:body});
     const v = c.get("v");
-    const row = await scopedRecord(c,id);
-    const path = recordPath(c,row);
+    const returnLink = link(back,t(v,["← 返回","← Back"]),"partner-back");
+    return c.html(partnerPage(v,kind,title,returnLink+`<section class="panel partner-form-page">${body}</section>`,{
+      email:c.get("account").email,section:active,
+    }));
+  }
+  async function driverOptions(c: Portal, row: ResourceRow) {
+    return (await db(c).prepare(`SELECT r.id,r.name FROM ops_resources r WHERE r.kind='driver' AND r.fleet_id=? AND r.status='approved'
+      AND EXISTS (SELECT 1 FROM json_each(r.data_json,'$.vehicleClasses') WHERE value=?)
+      AND NOT EXISTS (SELECT 1 FROM ops_resources v WHERE v.driver_id=r.id AND v.id<>?)
+      ORDER BY r.name,r.id LIMIT 500`).bind(row.fleet_id,JSON.parse(row.data_json).vehicleClass,row.id).all<{id:string;name:string}>()).results;
+  }
+
+  async function reviewPanels(c: Portal, row: ResourceRow, path: string) {
+    const v = c.get("v");
     const { documents, configs, peers } = await reviewContext(db(c),[row]);
-    const writable = row.status !== "suspended" && c.get("self").status !== "suspended";
     const issues = readiness(row,documents,configs,peers).map(problem => {
       const [code,doc] = problem.split(":");
       if (!doc) return label(v,code);
       return `${label(v,doc)} · ${t(v,code === "document_expired" ? ["已过期","Expired"] : ["待提交或审核","Missing or awaiting approval"])}`;
     });
-    const profile = writable ? profileForm(v,`${path}/save`,row.kind,row)
-      : `<div class="pad"><p>${h(t(v,["该档案暂时停用。如需恢复，请联系平台。","This profile is suspended. Contact Moviloq to restore access."]))}</p></div>`;
-    const submitReview = writable && canSubmitResource(row)
-      ? form(v,`${path}/submit`,hidden("version",row.version)+submit(v,["提交平台审核","Submit for review"])) : "";
+    const submitReview = writable(c,row) && canSubmitResource(row)
+      ? dialogLink(v,`${path}/forms/review`,["提交平台审核","Submit for review"],"button-link") : "";
     const review = `<div class="readiness">${issues.length ? `<ul>${issues.map(text=>`<li>${h(text)}</li>`).join("")}</ul>`
       : `<p>${h(t(v,["资料已通过审核。","Your records have been approved."]))}</p>`}</div>`;
     const latest = documents.filter(doc=>doc.resource_id===row.id).sort((a,b)=>b.sequence-a.sequence)
       .filter((doc,index,all)=>all.findIndex(other=>other.document_type===doc.document_type)===index);
-    let assignment = "";
-    if (row.kind === "vehicle" && writable) {
-      const drivers = (await db(c).prepare(`SELECT r.id,r.name FROM ops_resources r WHERE r.kind='driver' AND r.fleet_id=? AND r.status='approved'
-        AND EXISTS (SELECT 1 FROM json_each(r.data_json,'$.vehicleClasses') WHERE value=?)
-        AND NOT EXISTS (SELECT 1 FROM ops_resources v WHERE v.driver_id=r.id AND v.id<>?)
-        ORDER BY r.name,r.id LIMIT 500`).bind(row.fleet_id,JSON.parse(row.data_json).vehicleClass,row.id).all<{id:string;name:string}>()).results;
-      assignment = pairingPanel(v,path,row,drivers,peers.find(peer=>peer.id===row.driver_id)?.name);
+    return panel(t(v,["审核状态","Review status"]),review,
+      `<div class="partner-actions">${badge(v,row.status)}${submitReview}</div>`)
+      + documentPanel(v,path,latest,writable(c,row));
+  }
+
+  async function details(c: Portal, id?: string) {
+    const v = c.get("v");
+    const row = await scopedRecord(c,id);
+    const path = recordPath(c,row);
+    const active = section(c,row);
+    const edit = writable(c,row) ? dialogLink(v,path+"/forms/edit",["编辑资料","Edit profile"],"button-link") : "";
+    const back = active ? link(root+active,t(v,["← 返回列表","← Back to list"]),"partner-back") : "";
+    let content = back+panel(t(v,resourceTitle[row.kind]),profileDetails(v,row),badge(v,row.status));
+    if (row.kind === "vehicle") {
+      const driver = row.driver_id ? await db(c).prepare("SELECT name FROM ops_resources WHERE id=? AND kind='driver' AND fleet_id=?")
+        .bind(row.driver_id,row.fleet_id).first<{name:string}>() : null;
+      const pairing = writable(c,row)
+        ? dialogLink(v,path+"/forms/pair",["编辑关联","Edit assignment"],"button-link") : "";
+      content += panel(t(v,["关联司机","Assigned driver"]),`<div class="pad">${h(driver?.name ?? t(v,["暂无关联司机","No assigned driver"]))}</div>`,pairing);
     }
-    if (kind === "driver") {
-      const vehicle = await db(c).prepare("SELECT name,status FROM ops_resources WHERE kind='vehicle' AND driver_id=? AND fleet_id IS ?")
-        .bind(row.id,row.fleet_id).first<{name:string;status:string}>();
-      const fleet = peers.find(peer=>peer.id===row.fleet_id);
-      const list = `<dl class="detail"><dt>${h(t(v,["所属车队","Fleet"]))}</dt><dd>${h(fleet?.name ?? t(v,["独立合作","Independent"]))}</dd>
-        <dt>${h(t(v,["关联车辆","Assigned vehicle"]))}</dt><dd>${vehicle ? h(vehicle.name)+" "+badge(v,vehicle.status) : h(t(v,["暂无关联车辆","No assigned vehicle"]))}</dd></dl>`;
-      assignment = panel(t(v,["合作关系","Membership and vehicle"]),list);
-    }
-    return c.html(partnerPage(v,kind,row.name,panel(t(v,resourceTitle[row.kind]),review+profile+submitReview,badge(v,row.status))
-      + documentPanel(v,path,row,latest,writable) + assignment, {
-      email:c.get("account").email, section:section(c,row), notice:c.req.query("saved")==="1" ? t(v,savedMessage) : undefined,
+    if (active) content += await reviewPanels(c,row,path);
+    return c.html(partnerPage(v,kind,row.name,content,{
+      email:c.get("account").email,section:active,action:edit,notice:notice(c),
     }));
   }
   routes.get("/",c=>details(c));
   routes.get("/records/:id",c=>details(c,c.req.param("id")));
+  routes.get("/documents",async c=>{
+    const v = c.get("v");
+    const row = c.get("self");
+    return c.html(partnerPage(v,kind,t(v,documentTitle),await reviewPanels(c,row,root),{
+      email:c.get("account").email,section:"/documents",notice:notice(c),
+    }));
+  });
+  if (kind === "driver") routes.get("/membership",async c=>{
+    const v = c.get("v");
+    const row = c.get("self");
+    const [vehicle,fleet] = await Promise.all([
+      db(c).prepare("SELECT name,status FROM ops_resources WHERE kind='vehicle' AND driver_id=? AND fleet_id IS ?")
+        .bind(row.id,row.fleet_id).first<{name:string;status:string}>(),
+      row.fleet_id ? db(c).prepare("SELECT name FROM ops_resources WHERE kind='fleet' AND id=?").bind(row.fleet_id).first<{name:string}>() : null,
+    ]);
+    const list = `<dl class="detail"><dt>${h(t(v,["所属车队","Fleet"]))}</dt><dd>${h(fleet?.name ?? t(v,["独立合作","Independent"]))}</dd>
+      <dt>${h(t(v,["关联车辆","Assigned vehicle"]))}</dt><dd>${vehicle ? h(vehicle.name)+" "+badge(v,vehicle.status) : h(t(v,["暂无关联车辆","No assigned vehicle"]))}</dd></dl>`;
+    return c.html(partnerPage(v,kind,t(v,membershipTitle),`<section class="panel">${list}</section>`,{
+      email:c.get("account").email,section:"/membership",
+    }));
+  });
   if (kind === "fleet") {
     for (const type of memberKinds) {
       const path = type === "driver" ? "/drivers" : "/vehicles";
       routes.get(path,async c=>{
         const v = c.get("v");
         const page = z.coerce.number().int().min(1).max(10000).parse(c.req.query("page") || "1");
-        const entries = await db(c).prepare("SELECT * FROM ops_resources WHERE kind=? AND fleet_id=? ORDER BY name,id LIMIT 26 OFFSET ?")
+        const entries = await db(c).prepare("SELECT * FROM ops_resources WHERE kind=? AND fleet_id=? ORDER BY created_at DESC,id LIMIT 26 OFFSET ?")
           .bind(type,c.get("self").id,(page-1)*25).all<ResourceRow>();
-        const grid = table(v,[["名称","Name"],["审核状态","Review status"],["操作","Action"]],entries.results.slice(0,25).map(row=>[
-          h(row.name),badge(v,row.status),link(recordPath(c,row),t(v,["查看详情","View details"])),
-        ]));
+        const grid = table(v,[["名称","Name"],["审核状态","Review status"],["操作","Actions"]],entries.results.slice(0,25).map(row=>{
+          const record = recordPath(c,row);
+          const view = link(record,t(v,["查看详情","View details"]));
+          const edit = writable(c,row) ? dialogLink(v,record+"/forms/edit",["编辑","Edit"]) : "";
+          return [h(row.name),badge(v,row.status),`<div class="partner-row-actions">${view}${edit}</div>`];
+        }));
         const add = type === "driver" ? ["新增司机","Add driver"] as const : ["新增车辆","Add vehicle"] as const;
-        return c.html(partnerPage(v,kind,t(v,memberTitle[type]),panel(t(v,memberTitle[type]),grid+pagination(v,root+path,page,entries.results.length>25)),{
-          email:c.get("account").email, section:path,
-          action:c.get("self").status==="suspended" ? undefined : link(root+path+"/new",t(v,add),"button-link"),
+        return c.html(partnerPage(v,kind,t(v,memberTitle[type]),`<section class="panel">${grid+pagination(v,root+path,page,entries.results.length>25)}</section>`,{
+          email:c.get("account").email,section:path,notice:notice(c),
+          action:writable(c) ? dialogLink(v,root+path+"/new",add,"button-link") : "",
         }));
       });
       routes.get(path+"/new",c=>{
         assertWritable(c);
         const v = c.get("v");
         const title=t(v,type === "driver" ? ["新增司机","Add driver"] : ["新增车辆","Add vehicle"]);
-        return c.html(partnerPage(v,kind,title,panel(title,profileForm(v,root+path+"/new",type)),{email:c.get("account").email,section:path}));
+        return showForm(c,title,profileForm(v,root+path+"/new",type),path,root+path);
       });
       routes.post(path+"/new",c=>save(c,type));
     }
@@ -218,10 +268,31 @@ export function partnerPortal(kind: PartnerKind) {
       kind:resourceKind, name:validName.parse(value(c,"name")), fleetId:row ? row.fleet_id : c.get("self").id, input,
       why:"Updated from partner workspace", row,
     });
-    return c.redirect((row ? recordPath(c,row) : `${root}/records/${id}`)+"?saved=1",303);
+    return saved(c,row ? recordPath(c,row) : `${root}/records/${id}`);
   }
 
   for (const prefix of ["","/records/:id"]) {
+    routes.get(prefix+"/forms/:task",async c=>{
+      const row = await scopedRecord(c,c.req.param("id"));
+      assertWritable(c,row);
+      const v = c.get("v");
+      const path = recordPath(c,row);
+      const active = section(c,row);
+      const task = formTasks.parse(c.req.param("task"));
+      if (task === "edit") return showForm(c,t(v,["编辑资料","Edit profile"]),profileForm(v,path+"/save",row.kind,row),active,path);
+      if (task === "pair") {
+        if (row.kind !== "vehicle") throw new OpsError("NOT_FOUND",404);
+        return showForm(c,t(v,["编辑司机与车辆关联","Edit driver assignment"]),pairingForm(v,path,row,await driverOptions(c,row)),active,path);
+      }
+      const back = documentsPath(path);
+      const docSection = active || "/documents";
+      if (task === "upload") return showForm(c,t(v,["上传资料","Upload document"]),uploadForm(v,path,row),docSection,back);
+      if (!canSubmitResource(row)) throw new OpsError("INVALID_TRANSITION");
+      const confirmation = partnerForm(v,path+"/submit",hidden("version",row.version)
+        + `<p>${h(t(v,["确认将当前资料提交给平台审核？","Submit the current details to Moviloq for review?"]))}</p>`,
+        ["确认提交","Confirm submission"]);
+      return showForm(c,t(v,["提交平台审核","Submit for review"]),confirmation,docSection,back);
+    });
     routes.post(prefix+"/save",async c=>{
       const row = await scopedRecord(c,c.req.param("id"));
       return save(c,row.kind,row);
@@ -235,13 +306,13 @@ export function partnerPortal(kind: PartnerKind) {
         before:{status:row.status,version:row.version},after:{status:"submitted",version:row.version+1}},[
         {sql:`UPDATE ops_resources SET status='submitted',version=version+1,updated_at=? WHERE id=? AND ${guard}`,values:[new Date().toISOString(),row.id]},
       ]);
-      return c.redirect(recordPath(c,row)+"?saved=1",303);
+      return saved(c,documentsPath(recordPath(c,row)));
     });
     routes.post(prefix+"/documents",async c=>{
       const row = await scopedRecord(c,c.req.param("id"));
       assertWritable(c,row);
       await storeDocument(db(c),c.get("rev"),actor(c),row,value(c,"document_type"),value(c,"expires_on"),c.get("body").file,"Uploaded from partner workspace");
-      return c.redirect(recordPath(c,row)+"?saved=1",303);
+      return saved(c,documentsPath(recordPath(c,row)));
     });
     routes.get(prefix+"/documents/:documentId",async c=>{
       const row = await scopedRecord(c,c.req.param("id"));
@@ -261,18 +332,21 @@ export function partnerPortal(kind: PartnerKind) {
     const driverId = value(c,"driver_id") || null;
     if (driverId && (await scopedRecord(c,driverId)).kind !== "driver") throw new OpsError("NOT_FOUND",404);
     await pairVehicle(db(c),c.get("rev"),actor(c),row,driverId,"Updated from partner workspace");
-    return c.redirect(recordPath(c,row)+"?saved=1",303);
+    return saved(c,recordPath(c,row));
   });
 
   routes.onError((error,c)=>{
     const duplicate = /UNIQUE constraint failed: ops_resources\./i.test(error.message);
     if (!(error instanceof OpsError || error instanceof ZodError || duplicate)) throw error;
     const v = c.get("v");
-    const title = t(v,["操作未完成","Action incomplete"]);
     const code = error instanceof OpsError ? error.code : duplicate ? "DUPLICATE_RECORD" : "INVALID_INPUT";
-    return c.html(partnerPage(v,kind,title,errors(v,publicError(code,v.lang==="zh"))+link(root,t(v,["返回工作台","Back to workspace"]),"button-link"),{
+    const status = error instanceof OpsError ? error.status : duplicate ? 409 : 422;
+    const message = publicError(code,v.lang==="zh");
+    if (wantsJson(c)) return c.json({error:code,message},status);
+    const title = t(v,["操作未完成","Action incomplete"]);
+    return c.html(partnerPage(v,kind,title,errors(v,message)+link(root,t(v,["返回工作台","Back to workspace"]),"button-link"),{
       email:c.get("account")?.email,
-    }),error instanceof OpsError ? error.status : duplicate ? 409 : 422);
+    }),status);
   });
   return routes;
 }
