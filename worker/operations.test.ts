@@ -8,6 +8,8 @@ import { defaultPricing, readiness, type ResourceRow, type Role } from "../share
 import { reviewContext, mutate, revision, guard } from "./ops-store";
 import { configuredVehicles, publishedConfigs, quoteWithConfig } from "./public-config";
 import { app as publicApp } from "./index";
+import { fetchPartner } from "./partner";
+import { partnerOrigins, type PartnerKind } from "../shared/partner-domains";
 import { blankBooking } from "../shared/booking";
 import { resourceDialogHash } from "./ops-resource-dialog";
 import { resourceReviewHash } from "./ops-review-dialog";
@@ -50,7 +52,9 @@ describe("operations preparation",()=>{
       const issued=await post(`/ops/resource/${resource}/partner-account`,{action:"invite",email,reason:"Verified test partner"});
       expect(issued.status).toBe(201);
       expect(issued.headers.get("cache-control")).toBe("no-store");
-      const code=(await issued.text()).match(/<code[^>]*>([a-f0-9]{64})<\/code>/)?.[1];
+      const content=await issued.text();
+      expect(content).toContain(`href="${partnerOrigins[row(resource).kind as PartnerKind]}/activate"`);
+      const code=content.match(/<code[^>]*>([a-f0-9]{64})<\/code>/)?.[1];
       expect(code).toBeTruthy();
       expect(ops.sqlite.prepare("SELECT invitation_hash FROM partner_accounts WHERE resource_id=?").get(resource)?.invitation_hash).toBe(digest(code!));
       return code!;
@@ -61,14 +65,14 @@ describe("operations preparation",()=>{
     signIn("owner");
     const fleetCode=await invite(fleet,"fleet@example.test");
     const driverCode=await invite(driver,"driver@example.test");
-    const publicOrigin="https://moviloq.com";
     const partnerCookies=new Map<string,string>();
-    async function partner(path:string,body?:URLSearchParams|FormData,requestOrigin=publicOrigin,accept="") {
-      const kind=path.split("/")[1];
-      const cookie=[...partnerCookies].filter(([key])=>key.startsWith(`__Secure-moviloq-${kind}-`)).map(([key,value])=>`${key}=${value}`).join("; ");
-      if(body && !body.has("csrf")) body.set("csrf",partnerCookies.get(`__Secure-moviloq-${kind}-csrf`) ?? "");
-      const response=await publicApp.fetch(new Request(publicOrigin+path,{
-        method:body?"POST":"GET",headers:{Cookie:cookie,...(body?{Origin:requestOrigin}:{}),Accept:accept},body,
+    async function partner(path:string,body?:URLSearchParams|FormData,requestOrigin?:string,accept="") {
+      const kind=path.split("/")[1] as PartnerKind;
+      const host=partnerOrigins[kind];
+      const cookie=[...partnerCookies].filter(([key])=>key.startsWith(`__Host-moviloq-${kind}-`)).map(([key,value])=>`${key}=${value}`).join("; ");
+      if(body && !body.has("csrf")) body.set("csrf",partnerCookies.get(`__Host-moviloq-${kind}-csrf`) ?? "");
+      const response=await fetchPartner(new Request(host+(path.slice(kind.length+1) || "/"),{
+        method:body?"POST":"GET",headers:{Cookie:cookie,...(body?{Origin:requestOrigin ?? host}:{}),Accept:accept},body,
       }),{DB:ops.db,ENVIRONMENT:"production"});
       for(const entry of response.headers.getSetCookie()){
         const [pair]=entry.split(";");
@@ -78,23 +82,29 @@ describe("operations preparation",()=>{
       return response;
     }
     const password="Synthetic portal test password";
-    for(const [kind,code] of [["fleet",fleetCode],["driver",driverCode]]){
-      expect((await partner(`/${kind}`)).headers.get("location")).toBe(`/${kind}/login`);
+    for(const [kind,code] of [["fleet",fleetCode],["driver",driverCode]] as const){
+      const anonymous=await partner(`/${kind}`);
+      expect(anonymous.headers.get("location")).toBe("/login");
+      expect(anonymous.headers.getSetCookie()[0]).toMatch(new RegExp(`^__Host-moviloq-${kind}-csrf=.*; Path=/;`));
+      expect(anonymous.headers.getSetCookie()[0]).not.toMatch(/; Domain=/i);
       const data=()=>new URLSearchParams({email:`${kind}@example.test`,password,code});
-      expect((await partner(`/${kind}/activate`,data(),"https://external.example.test")).status).toBe(403);
+      const sibling=kind==="fleet"?partnerOrigins.driver:partnerOrigins.fleet;
+      expect((await partner(`/${kind}/activate`,data(),sibling)).status).toBe(403);
       expect((await partner(`/${kind}/activate`,data())).status).toBe(303);
       expect((await partner(`/${kind}/activate`,data())).status).toBe(401);
-      expect((await partner(`/${kind}/login`,data())).headers.get("location")).toBe(`/${kind}`);
+      const login=await partner(`/${kind}/login`,data());
+      expect(login.headers.get("location")).toBe("/");
+      expect(login.headers.getSetCookie().find(cookie=>cookie.startsWith(`__Host-moviloq-${kind}-session=`))).toMatch(/; Path=\/;.*HttpOnly.*Secure/i);
     }
     const list=await partner("/fleet/drivers");
     const listHtml=await list.text();
     expect(list.headers.get("content-security-policy")).toMatch(/script-src 'sha256-/);
-    expect(listHtml).toContain('href="/fleet/drivers" aria-current="page"');
-    expect(listHtml).toContain("/fleet/drivers/new");
-    expect(listHtml).toContain(`/fleet/records/${driver}/forms/edit`);
+    expect(listHtml).toContain('href="/drivers" aria-current="page"');
+    expect(listHtml).toContain("/drivers/new");
+    expect(listHtml).toContain(`/records/${driver}/forms/edit`);
     expect(listHtml).toContain("Driver Portal A");
     expect(listHtml).not.toContain("Driver Portal B");
-    const fragment=async(path:string)=>partner(path,undefined,publicOrigin,"application/json");
+    const fragment=async(path:string)=>partner(path,undefined,undefined,"application/json");
     const editResponse=await fragment(`/fleet/records/${driver}/forms/edit`);
     expect(editResponse.status).toBe(200);
     const edit=await editResponse.json() as {form:string};
@@ -104,26 +114,30 @@ describe("operations preparation",()=>{
     expect((await fragment("/driver/forms/edit")).status).toBe(200);
     expect((await partner("/driver/documents")).status).toBe(200);
     expect((await partner("/driver/membership")).status).toBe(200);
-    const stale=await partner(`/fleet/records/${driver}/save`,new URLSearchParams({version:"0"}),publicOrigin,"application/json");
+    const stale=await partner(`/fleet/records/${driver}/save`,new URLSearchParams({version:"0"}),undefined,"application/json");
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({error:"VERSION_CONFLICT",message:expect.any(String)});
     const updated=await partner(`/fleet/records/${driver}/save`,new URLSearchParams({
       version:version(driver),name:"Updated Portal Driver",vehicleClasses:"transporter",
-    }),publicOrigin,"application/json");
+    }),undefined,"application/json");
     expect(await updated.json()).toEqual({saved:true});
     expect(row(driver).name).toBe("Updated Portal Driver");
     expect((await partner(`/fleet/records/${otherDriver}/documents/${docId}`)).status).toBe(404);
     expect((await partner(`/fleet/records/${otherDriver}/save`,new URLSearchParams({name:"Other"}))).status).toBe(404);
     expect((await partner(`/driver/records/${fleet}`)).status).toBe(404);
-    const wrongRole=await publicApp.fetch(new Request(publicOrigin+"/fleet",{
-      headers:{Cookie:`__Secure-moviloq-fleet-session=${partnerCookies.get("__Secure-moviloq-driver-session")}`},
+    const wrongRole=await fetchPartner(new Request(partnerOrigins.fleet,{
+      headers:{Cookie:`__Host-moviloq-fleet-session=${partnerCookies.get("__Host-moviloq-driver-session")}`},
     }),{DB:ops.db,ENVIRONMENT:"production"});
-    expect(wrongRole.headers.get("location")).toBe("/fleet/login");
+    expect(wrongRole.headers.get("location")).toBe("/login");
+    const oldCookie=await fetchPartner(new Request(partnerOrigins.fleet,{
+      headers:{Cookie:`__Secure-moviloq-fleet-session=${partnerCookies.get("__Host-moviloq-fleet-session")}`},
+    }),{DB:ops.db,ENVIRONMENT:"production"});
+    expect(oldCookie.headers.get("location")).toBe("/login");
 
     const form=new URLSearchParams({name:"New Partner Vehicle",vehicleClass:"transporter",country:"DE",registration:"TEST 100",
       capacityKg:"1000",lengthCm:"320",widthCm:"140",heightCm:"180",consent:"on",fleet_id:otherFleet});
     const location=await success(await partner("/fleet/vehicles/new",form));
-    const vehicle=location.split("/")[3].split("?")[0];
+    const vehicle=location.split("/")[2].split("?")[0];
     expect(row(vehicle)).toMatchObject({fleet_id:fleet,status:"draft"});
     expect((await partner(`/fleet/records/${vehicle}/pair`,new URLSearchParams({version:version(vehicle),driver_id:otherDriver}))).status).toBe(404);
     const attachment=new FormData();
@@ -140,10 +154,10 @@ describe("operations preparation",()=>{
     expect(row(vehicle).status).toBe("submitted");
     expect(ops.sqlite.prepare("SELECT actor_role FROM ops_events WHERE action='resource.submit' AND resource_id=?").get(vehicle)?.actor_role).toBe("fleet");
     await invite(fleet,"fleet@example.test");
-    expect((await partner("/fleet")).headers.get("location")).toBe("/fleet/login");
+    expect((await partner("/fleet")).headers.get("location")).toBe("/login");
     expect((await partner("/driver")).status).toBe(200);
     await success(await post(`/ops/resource/${driver}/partner-account`,{action:"disable",reason:"End test access"}));
-    expect((await partner("/driver")).headers.get("location")).toBe("/driver/login");
+    expect((await partner("/driver")).headers.get("location")).toBe("/login");
   });
   it("explains missing policy on HTML and JSON review failures without mutating records",async()=>{
     const id=await create("fleet",{name:'Missing policy <img src=x onerror=alert(1)>'});await success(await post(`/ops/resource/${id}/status`,{version:version(id),action:"submit",reason:"Submit fixture"}));

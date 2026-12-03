@@ -2,8 +2,8 @@ import { z } from "zod";
 import { digest, token } from "./admin-auth";
 import { dummyPasswordHash, hashPassword, validNewPassword, verifyPassword } from "./admin-password";
 import { countAttempt } from "./customer-auth";
+import type { PartnerKind } from "../shared/partner-domains";
 
-export type PartnerKind = "driver" | "fleet";
 export const partnerEmail = z.string().trim().max(254).toLowerCase().pipe(z.email());
 export const partnerToken = /^[a-f0-9]{64}$/;
 export const partnerSessionSeconds = 8 * 60 * 60;
