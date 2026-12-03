@@ -4,6 +4,7 @@ import { ArrowIcon, CheckIcon, PinIcon, ShieldIcon, TruckIcon } from "../compone
 import { useLanguage } from "../lib/i18n";
 import { ApiError, getPublishedContent, type PublishedContent } from "../lib/api";
 import { useCustomerSession } from "../lib/customer-session";
+import { partnerEntry } from "../../shared/partner-domains";
 
 type InfoKind = "personal" | "business" | "partners" | "help";
 
@@ -51,8 +52,8 @@ export function InfoPage({ kind }: { kind: InfoKind }) {
           <p>{content.body[index]}</p>
           <div className="simple-actions">
             {kind === "partners" ? <>
-              <a href="/driver" className="button">{zh ? "司机登录" : "Driver sign-in"}<ArrowIcon /></a>
-              <a href="/fleet" className="button button--ghost">{zh ? "车队登录" : "Fleet sign-in"}</a>
+              <a href={partnerEntry("driver",window.location.hostname)} className="button">{zh ? "司机登录" : "Driver sign-in"}<ArrowIcon /></a>
+              <a href={partnerEntry("fleet",window.location.hostname)} className="button button--ghost">{zh ? "车队登录" : "Fleet sign-in"}</a>
             </> : <>
               <Link to="/book" className="button">{zh ? "获取估价" : "Get an estimate"}<ArrowIcon /></Link>
               <a href="mailto:hello@moviloq.com" className="button button--ghost">{zh ? "联系我们" : "Contact us"}</a>

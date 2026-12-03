@@ -5,18 +5,19 @@ import { secureHeaders } from "hono/secure-headers";
 import { z, ZodError } from "zod";
 import { readiness, resourceSchemas, type ResourceKind, type ResourceRow } from "../shared/operations";
 import { digest, equalToken, token } from "./admin-auth";
-import { activatePartner, partnerAuthAttempt, partnerEmail, partnerIdentity, partnerSessionSeconds, partnerToken, signInPartner, type PartnerKind } from "./partner-auth";
+import { activatePartner, partnerAuthAttempt, partnerEmail, partnerIdentity, partnerSessionSeconds, partnerToken, signInPartner } from "./partner-auth";
+import type { PartnerKind } from "../shared/partner-domains";
 import type { DraftBindings } from "./drafts";
 import type { OpsBody } from "./ops-context";
 import { storeDocument } from "./ops-documents";
 import { parseFields } from "./ops-fields";
 import { pairVehicle, storeResource } from "./ops-resource-store";
 import { checkVersion, getResource, guard, mutate, OpsError, publicError, reviewContext, revision } from "./ops-store";
-import { badge, errors, h, hidden, label, link, pagination, panel, t, table, type FormView } from "./ops-view";
-import { canSubmitResource, documentPanel, documentTitle, membershipTitle, memberTitle, pairingForm, partnerCss, partnerFields, partnerForm, partnerPage, profileDetails, profileForm, resourceTitle, signInForm, uploadForm } from "./partner-view";
+import { badge, errors, h, hidden, label, link, pagination, panel, t, table } from "./ops-view";
+import { canSubmitResource, documentPanel, documentTitle, membershipTitle, memberTitle, pairingForm, partnerCss, partnerFields, partnerForm, partnerPage, profileDetails, profileForm, resourceTitle, signInForm, uploadForm, type PartnerView } from "./partner-view";
 import { dialogLink, partnerDialogHash } from "./partner-dialog";
 
-type PartnerEnv = { Bindings: DraftBindings; Variables: { v: FormView; body: OpsBody; rev: number; account: { id: string; email: string }; self: ResourceRow } };
+type PartnerEnv = { Bindings: DraftBindings; Variables: { v: PartnerView; body: OpsBody; rev: number; account: { id: string; email: string }; self: ResourceRow } };
 type Portal = Context<PartnerEnv>;
 const db = (c: Portal) => c.env.DB!;
 const value = (c: Portal, name: string) => {
@@ -29,13 +30,14 @@ const memberKinds = ["driver", "vehicle"] as const;
 const wantsJson = (c: Portal) => c.req.header("Accept") === "application/json";
 const formTasks = z.enum(["edit","upload","review","pair"]);
 
-export function partnerPortal(kind: PartnerKind) {
+export function partnerPortal(kind: PartnerKind, root: "" | `/${PartnerKind}`) {
   const routes = new Hono<PartnerEnv>();
-  const root = `/${kind}`;
+  const home = root || "/";
   const actor = (c: Portal) => ({ id: c.get("account").id, role: kind });
   const cookie = (c: Portal, type: "session" | "csrf" | "language") => {
     const secure = new URL(c.req.url).protocol === "https:";
-    return { name: `${secure ? "__Secure-" : ""}moviloq-${kind}-${type}`, options: { path: root, secure, httpOnly: true, sameSite: "Strict" as const } };
+    const prefix = secure ? (root ? "__Secure-" : "__Host-") : "";
+    return { name: `${prefix}moviloq-${kind}-${type}`, options: { path: home, secure, httpOnly: true, sameSite: "Strict" as const } };
   };
   const read = (c: Portal, type: "session" | "csrf" | "language") => getCookie(c, cookie(c,type).name);
   const write = (c: Portal, type: "session" | "csrf" | "language", data: string, maxAge: number) => {
@@ -59,7 +61,7 @@ export function partnerPortal(kind: PartnerKind) {
     const existing = read(c,"csrf");
     const csrf = existing && partnerToken.test(existing) ? existing : token();
     if (c.req.method === "GET" && csrf !== existing) write(c,"csrf",csrf,86400);
-    c.set("v",{ lang: read(c,"language") === "en" ? "en" : "zh", csrf });
+    c.set("v",{ lang: read(c,"language") === "en" ? "en" : "zh", csrf, root });
     if (!c.env.DB) return c.text("Storage unavailable",503);
     if (c.req.method === "POST") {
       if (c.req.header("Origin") !== url.origin) throw new OpsError("INVALID_CSRF",403);
@@ -81,7 +83,7 @@ export function partnerPortal(kind: PartnerKind) {
   routes.get("/language/:lang",c=>{
     const language = z.enum(["en","zh"]).parse(c.req.param("lang"));
     write(c,"language",language,365*86400);
-    return c.redirect(root,303);
+    return c.redirect(home,303);
   });
   routes.get("/activate",c=>c.html(signInForm(c.get("v"),kind,true)));
   routes.get("/login",c=>c.html(signInForm(c.get("v"),kind,false,undefined,c.req.query("activated")==="1"
@@ -106,7 +108,7 @@ export function partnerPortal(kind: PartnerKind) {
     if (!session) return c.html(signInForm(v,kind,false,incorrect),401);
     write(c,"session",session,partnerSessionSeconds);
     write(c,"csrf",token(),86400);
-    return c.redirect(root,303);
+    return c.redirect(home,303);
   }
   routes.post("/activate",c=>authenticate(c,true));
   routes.post("/login",c=>authenticate(c,false));
@@ -145,12 +147,12 @@ export function partnerPortal(kind: PartnerKind) {
   const recordPath = (c: Portal, row: ResourceRow) => row.id === c.get("self").id ? root : `${root}/records/${encodeURIComponent(row.id)}`;
   const section = (c: Portal, row: ResourceRow) => row.id === c.get("self").id ? "" : row.kind === "driver" ? "/drivers" : "/vehicles";
   const documentsPath = (path: string) => path === root ? root+"/documents" : path;
-  const saved = (c: Portal, path: string) => wantsJson(c) ? c.json({saved:true}) : c.redirect(path+"?saved=1",303);
+  const saved = (c: Portal, path: string) => wantsJson(c) ? c.json({saved:true}) : c.redirect((path || home)+"?saved=1",303);
   const notice = (c: Portal) => c.req.query("saved")==="1" ? t(c.get("v"),savedMessage) : undefined;
   function showForm(c: Portal, title: string, body: string, active: string, back: string) {
     if (wantsJson(c)) return c.json({title,form:body});
     const v = c.get("v");
-    const returnLink = link(back,t(v,["← 返回","← Back"]),"partner-back");
+    const returnLink = link(back || home,t(v,["← 返回","← Back"]),"partner-back");
     return c.html(partnerPage(v,kind,title,returnLink+`<section class="panel partner-form-page">${body}</section>`,{
       email:c.get("account").email,section:active,
     }));
@@ -344,7 +346,7 @@ export function partnerPortal(kind: PartnerKind) {
     const message = publicError(code,v.lang==="zh");
     if (wantsJson(c)) return c.json({error:code,message},status);
     const title = t(v,["操作未完成","Action incomplete"]);
-    return c.html(partnerPage(v,kind,title,errors(v,message)+link(root,t(v,["返回工作台","Back to workspace"]),"button-link"),{
+    return c.html(partnerPage(v,kind,title,errors(v,message)+link(home,t(v,["返回工作台","Back to workspace"]),"button-link"),{
       email:c.get("account")?.email,
     }),status);
   });

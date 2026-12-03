@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { quoteRequestSchema } from "../shared/pricing";
+import { partnerOrigins, type PartnerKind } from "../shared/partner-domains";
 import { configuredSettings, publishedConfigs, configuredVehicles, publishedRouteQuote, publishedVehicleReferences, quoteWithConfig } from "./public-config";
 import { drafts, expireDrafts, type DraftBindings } from "./drafts";
 import { customerAuth, expireCustomerAuth } from "./customer-auth";
@@ -16,8 +17,28 @@ app.use("/api/*", secureHeaders());
 app.route("/api/drafts", drafts);
 app.route("/api/customer", customerAuth);
 app.route("/api/account", customerWorkspace);
-app.route("/driver", partnerPortal("driver"));
-app.route("/fleet", partnerPortal("fleet"));
+function legacyPartner(kind: PartnerKind) {
+  const prefix = `/${kind}` as const;
+  const legacy = new Hono<{ Bindings: Bindings }>();
+  legacy.use("*", async (c,next) => {
+    if (c.env.ENVIRONMENT !== "production") return next();
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      c.header("Allow", "GET, HEAD");
+      return c.json({ error: "PARTNER_PORTAL_MOVED", url: partnerOrigins[kind] }, 405);
+    }
+    const original = new URL(c.req.url);
+    const destination = new URL(partnerOrigins[kind]);
+    destination.pathname = original.pathname.slice(prefix.length) || "/";
+    destination.search = original.search;
+    return c.redirect(destination.href, 302);
+  });
+  legacy.route("/", partnerPortal(kind, prefix));
+  return legacy;
+}
+app.route("/driver", legacyPartner("driver"));
+app.route("/fleet", legacyPartner("fleet"));
 
 app.get("/api/health", async (context) => {
   if (context.env.DB) await context.env.DB.prepare("SELECT 1 FROM visitor_sessions LIMIT 1").all();

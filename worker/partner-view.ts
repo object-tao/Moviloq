@@ -1,7 +1,7 @@
 import { documentTypes, type ResourceKind, type ResourceRow, type DocumentRow } from "../shared/operations";
 import { resourceFields, type Field, type Label } from "./ops-fields";
 import { badge, field, fields, form, h, hidden, label, link, opsCss, panel, select, submit, t, table, type FormView } from "./ops-view";
-import type { PartnerKind } from "./partner-auth";
+import type { PartnerKind } from "../shared/partner-domains";
 import { dialogLink, partnerDialog } from "./partner-dialog";
 
 export const partnerTitle: Record<PartnerKind, Label> = {
@@ -76,19 +76,21 @@ export const partnerCss = opsCss + `
   }
 `;
 
-export function partnerPage(v: FormView, kind: PartnerKind, title: string, content: string, options: {
+export type PartnerView = FormView & { root: string };
+
+export function partnerPage(v: PartnerView, kind: PartnerKind, title: string, content: string, options: {
   email?: string; section?: string; action?: string; notice?: string; description?: string;
 } = {}) {
-  const root = `/${kind}`;
+  const {root} = v;
   const language = v.lang === "zh" ? "en" : "zh";
   const navItems: [string, Label][] = [["", resourceTitle[kind]], ["/documents", documentTitle]];
   if (kind === "fleet") navItems.push(["/drivers", memberTitle.driver], ["/vehicles", memberTitle.vehicle]);
   else navItems.push(["/membership", membershipTitle]);
-  const brand = `<a class="brand" href="${root}"><span class="mark" aria-hidden="true">M</span>Moviloq</a>`;
+  const brand = `<a class="brand" href="${root || "/"}"><span class="mark" aria-hidden="true">M</span>Moviloq</a>`;
   const nav = `<aside class="partner-sidebar">${brand}<h2 id="workspace-navigation">${h(t(v,partnerTitle[kind]))}</h2>
     <nav class="partner-nav" aria-labelledby="workspace-navigation">${navItems.map(([path, name]) =>
-      `<a href="${root}${path}"${options.section === path ? ' aria-current="page"' : ""}>${h(t(v,name))}</a>`).join("")}</nav></aside>`;
-  const account = link("/partners",t(v,["合作入口","Partner access"]))
+      `<a href="${root+path || "/"}"${options.section === path ? ' aria-current="page"' : ""}>${h(t(v,name))}</a>`).join("")}</nav></aside>`;
+  const account = link(root ? "/partners" : "https://moviloq.com/partners",t(v,["合作入口","Partner access"]))
     + link(`${root}/language/${language}`,language === "en" ? "English" : "中文");
   const session = options.email ? `<span>${h(options.email)}</span>` + form(v,`${root}/logout`,`<button type="submit">${h(t(v,["退出登录","Sign out"]))}</button>`) : "";
   const notice = options.notice ? `<div class="notice success" role="status">${h(options.notice)}</div>` : "";
@@ -102,8 +104,8 @@ export function partnerPage(v: FormView, kind: PartnerKind, title: string, conte
     </head><body class="partner${options.email ? "" : " anonymous"}">${layout}</body></html>`;
 }
 
-export function signInForm(v: FormView, kind: PartnerKind, activation: boolean, error?: string, notice?: string) {
-  const path = `/${kind}`;
+export function signInForm(v: PartnerView, kind: PartnerKind, activation: boolean, error?: string, notice?: string) {
+  const path = v.root;
   const title = activation ? t(v,["激活账号", "Activate account"]) : t(v,["登录", "Sign in"]);
   const input = field(v, { key: "email", label: ["登录邮箱", "Sign-in email"], type: "email", required: true, max: 254 });
   const code = activation ? field(v,{ key: "code", label: ["一次性激活码", "Single-use activation code"], required: true, max: 64 }) : "";

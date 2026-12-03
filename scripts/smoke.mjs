@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
+import { partnerOrigins } from "../shared/partner-domains.ts";
 
 const [baseUrl, expectedEnvironment] = process.argv.slice(2);
 assert.ok(baseUrl && expectedEnvironment, "Usage: node scripts/smoke.mjs <url> <environment>");
@@ -38,8 +39,17 @@ async function verify() {
   assert.equal(booking.status, 200, "Direct booking navigation status");
   assert.match(await booking.text(), /<title>Moviloq/);
 
-  for (const portal of ["driver", "fleet"]) {
+  for (const [portal, destination] of Object.entries(partnerOrigins)) {
     const workspace = await get(`/${portal}`, { redirect: "manual", headers: { Accept: "text/html" } });
+    if (expectedEnvironment === "production") {
+      assert.equal(workspace.status, 302, `${portal} alias redirects to its own domain`);
+      assert.equal(workspace.headers.get("location"), destination + "/");
+      const suffix = portal === "fleet" ? "/drivers?page=2" : "/documents";
+      const bookmark = await get(`/${portal}${suffix}`, { redirect: "manual" });
+      assert.equal(bookmark.status, 302);
+      assert.equal(bookmark.headers.get("location"), destination + suffix);
+      continue;
+    }
     assert.equal(workspace.status, 303, `${portal} workspace must require authentication`);
     assert.equal(workspace.headers.get("location"), `/${portal}/login`);
     const login = await get(`/${portal}/login`, { headers: { Accept: "text/html" } });

@@ -3,7 +3,8 @@ import { digest, token } from "./admin-auth";
 import { db, view, value, actor, reason, type OpsEnv, type OpsContext } from "./ops-context";
 import { getResource, guard, mutate, OpsError } from "./ops-store";
 import { form, field, h, link, page, panel, reasonField, submit, t, type View } from "./ops-view";
-import { invitationSeconds, partnerEmail, partnerNow, type PartnerKind } from "./partner-auth";
+import { invitationSeconds, partnerEmail, partnerNow } from "./partner-auth";
+import { partnerOrigins, type PartnerKind } from "../shared/partner-domains";
 import type { ResourceRow } from "../shared/operations";
 
 type AccountRow = { email: string; active: number; invitation_expires_at: number | null };
@@ -68,6 +69,6 @@ partnerAccountRoutes.post("/ops/resource/:id/partner-account", async c => {
     { sql: `DELETE FROM partner_sessions WHERE resource_id=? AND ${guard}`, values: [row.id] },
   ]);
   c.header("Cache-Control", "no-store");
-  const publicOrigin = c.env.ENVIRONMENT === "production" ? "https://moviloq.com" : "http://127.0.0.1:5173";
-  return c.html(activationPage(view(c), row, `${publicOrigin}/${kind}/activate`, email, raw), 201);
+  const portal = c.env.ENVIRONMENT === "production" ? partnerOrigins[kind] : `http://127.0.0.1:5173/${kind}`;
+  return c.html(activationPage(view(c), row, `${portal}/activate`, email, raw), 201);
 });
