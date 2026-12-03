@@ -1,6 +1,8 @@
 import { partnerOrigins, type PartnerKind } from "../shared/partner-domains";
 import type { DraftBindings } from "./drafts";
 import { partnerPortal } from "./partner-portals";
+import { expireOrderAssignments } from "./transport-order-store";
+import { revision } from "./ops-store";
 
 const portals = {
   driver: partnerPortal("driver", ""),
@@ -16,4 +18,9 @@ export function fetchPartner(request: Request, env: DraftBindings, context?: Exe
   return portals[kind].fetch(request, env, context);
 }
 
-export default { fetch: fetchPartner };
+export default {
+  fetch:fetchPartner,
+  scheduled(_event:ScheduledController,env:DraftBindings,context:ExecutionContext) {
+    if(env.DB)context.waitUntil(expireOrderAssignments(env.DB,revision));
+  },
+};

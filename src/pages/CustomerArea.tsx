@@ -15,6 +15,7 @@ import { useCustomerSession } from "../lib/customer-session";
 import { formatCurrency } from "../lib/format";
 import { useLanguage, type Language } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
+import { orderStatusText, type OrderSummary } from "../../shared/transport-orders";
 
 const navigation = [
   ["", "工作台", "Overview", RouteIcon],
@@ -22,6 +23,7 @@ const navigation = [
   ["/drafts", "我的草稿", "My drafts", ClockIcon],
   ["/quotes", "报价记录", "Quote history", RouteIcon],
   ["/requests", "运输需求", "Transport requests", TruckIcon],
+  ["/orders", "我的订单", "My orders", TruckIcon],
   ["/addresses", "地址簿", "Address book", PinIcon],
   ["/profile", "账户设置", "Account settings", null],
 ] as const;
@@ -98,6 +100,7 @@ export function CustomerError({ code, retry }: { code: string; retry?: () => voi
   const messages: Record<string, string> = {
     AUTHENTICATION_REQUIRED: zh ? "登录已过期，请重新登录。" : "Your session expired. Sign in again.",
     VERSION_CONFLICT: zh ? "记录已更新，请刷新后再操作。" : "This record changed. Refresh and try again.",
+    QUOTE_EXPIRED: zh ? "正式报价已过期，请联系运营更新报价。" : "The formal quote expired. Ask operations for an updated quote.",
     NOT_FOUND: zh ? "找不到这条记录。" : "This record could not be found.",
     INVALID_INPUT: zh ? "请检查填写内容和地区选择。" : "Check the details and location you entered.",
     ADDRESS_LIMIT_REACHED: zh ? "地址簿最多保存 50 个地址。" : "Your address book can hold up to 50 addresses.",
@@ -242,7 +245,7 @@ export function CustomerRequestDetail() {
   const { language } = useLanguage();
   const { countries } = useSettings();
   const zh = language === "zh";
-  const query = useAccountQuery<{ request: TransportRequest; events: RequestEvent[] }>(`/requests/${encodeURIComponent(id ?? "")}`);
+  const query = useAccountQuery<{ request: TransportRequest; events: RequestEvent[]; order: OrderSummary | null }>(`/requests/${encodeURIComponent(id ?? "")}`);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -255,11 +258,13 @@ export function CustomerRequestDetail() {
   }
   if (query.error) return <CustomerError code={query.error} retry={query.reload} />;
   if (!query.data) return <CustomerLoading />;
-  const { request: item, events } = query.data;
+  const { request: item, events, order } = query.data;
   const { booking } = item;
   return <>
     <Link className="customer-back" to="/account/requests">{zh ? "← 返回运输需求" : "← Back to requests"}</Link>
     <CustomerHeading title={item.reference} description={formatCustomerDate(item.createdAt, language)} action={<Status status={item.status} />} />
+    {order && <section className="customer-panel"><header><h2>{zh ? "正式报价与订单" : "Formal quote and order"}</h2>
+      <Link className="button customer-button" to={`/account/orders/${order.id}`}>{orderStatusText[order.status][language]} →</Link></header></section>}
     <section className="customer-panel">
       <header><h2>{zh ? "运输资料" : "Transport details"}</h2></header>
       <dl className="customer-detail">
@@ -292,7 +297,7 @@ export function CustomerRequestDetail() {
       </form>}
     </section>
     {error && <CustomerError code={error} retry={query.reload} />}
-    {item.status !== "withdrawn" && <button type="button" className="customer-text-button customer-destructive" disabled={busy} onClick={() => void act(item, "withdraw")}>{zh ? "撤回运输需求" : "Withdraw request"}</button>}
+    {item.status !== "withdrawn" && (!order || ["quoted","cancelled"].includes(order.status)) && <button type="button" className="customer-text-button customer-destructive" disabled={busy} onClick={() => void act(item, "withdraw")}>{zh ? "撤回运输需求" : "Withdraw request"}</button>}
   </>;
 }
 

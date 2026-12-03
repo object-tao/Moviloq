@@ -10,6 +10,9 @@ import { customerIdentity } from "./customer-auth";
 import { visitorWorkspace, type DraftBindings } from "./drafts";
 import { configuredSettings, configuredVehicles, publishedConfigs, publishedRouteQuote, quoteWithConfig } from "./public-config";
 import { readRequestEvents, readTransportRequest, recordRequestAction, type RequestRow } from "./customer-request-store";
+import { changeOrder, findRequestOrder, getOrder, orderAudit, orderBooking, orderProofs, orderSummary, readProofFile, type OrderRow } from "./transport-order-store";
+import { OpsError, revision } from "./ops-store";
+import type { CustomerOrder } from "../shared/transport-orders";
 
 type Identity = NonNullable<Awaited<ReturnType<typeof customerIdentity>>>;
 type AccountEnv = { Bindings: DraftBindings; Variables: { identity: Identity } };
@@ -266,7 +269,50 @@ customerWorkspace.get("/requests/:id", async c => {
   const row = await db.prepare("SELECT * FROM customer_transport_requests WHERE id=? AND user_id=?")
     .bind(c.req.param("id"), customerId(c)).first<RequestRow>();
   if (!row) return missing(c);
-  return c.json({ request: readTransportRequest(row), events: await readRequestEvents(db, row.id, row.version) });
+  const [events,order]=await Promise.all([readRequestEvents(db,row.id,row.version),findRequestOrder(db,row.id)]);
+  return c.json({ request: readTransportRequest(row), events, order:order?orderSummary(order):null });
+});
+
+customerWorkspace.get("/orders",async c=>{
+  const page=paged(c);
+  if(!page.success) return invalid(c);
+  const {results}=await c.env.DB!.prepare("SELECT * FROM transport_orders WHERE customer_id=? ORDER BY updated_at DESC,id LIMIT ? OFFSET ?")
+    .bind(customerId(c),pageSize+1,(page.data-1)*pageSize).all<OrderRow>();
+  return c.json({orders:results.slice(0,pageSize).map(orderSummary),hasMore:results.length>pageSize});
+});
+
+customerWorkspace.get("/orders/:id",async c=>{
+  const db=c.env.DB!, id=c.req.param("id");
+  try{
+    const row=await getOrder(db,id,customerId(c));
+    const [events,proofs,carrier]=await Promise.all([orderAudit(db,id),orderProofs(db,id),
+      row.carrier_id?db.prepare("SELECT name FROM ops_resources WHERE id=?").bind(row.carrier_id).first<{name:string}>():null]);
+    const order:CustomerOrder={...orderSummary(row),booking:orderBooking(row),terms:row.terms,nextStop:row.next_stop,
+      carrierName:carrier?.name??null,events,proofs};
+    return c.json({order});
+  }catch(error){if(error instanceof OpsError && error.status===404)return missing(c);throw error;}
+});
+
+customerWorkspace.post("/orders/:id/confirm",async c=>{
+  const db=c.env.DB!, input=z.object({version}).safeParse(await json(c));
+  if(!input.success) return invalid(c);
+  const rev=await revision(db);
+  try{
+    const row=await getOrder(db,c.req.param("id"),customerId(c));
+    if(row.version!==input.data.version || row.status!=="quoted") return conflict(c);
+    const at=new Date().toISOString();
+    if(row.quote_expires_at<=at || row.window_end<=at)return c.json({error:"QUOTE_EXPIRED"},409);
+    await changeOrder(db,rev,row,{type:"customer",id:customerId(c)},"confirm",{status:"confirmed"});
+    return c.body(null,204);
+  }catch(error){if(error instanceof OpsError)return c.json({error:error.code},error.status);throw error;}
+});
+
+customerWorkspace.get("/orders/:id/proofs/:proof",async c=>{
+  const db=c.env.DB!;
+  try{
+    const row=await getOrder(db,c.req.param("id"),customerId(c));
+    return await readProofFile(db,row.id,c.req.param("proof"));
+  }catch(error){if(error instanceof OpsError && error.status===404)return missing(c);throw error;}
 });
 customerWorkspace.post("/requests/:id/actions", async c => {
   const db = c.env.DB!;

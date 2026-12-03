@@ -9,6 +9,7 @@
   "preview_urls": false,
   "observability": { "enabled": true },
   "vars": { "ENVIRONMENT": "production" },
+  "triggers": { "crons": ["*/5 * * * *"] },
   "d1_databases": [
     { "binding": "DB", "database_name": "moviloq-production", "database_id": "3b9a22d0-659a-4e26-bb8a-17c35f96750a", "migrations_dir": "migrations" }
   ],

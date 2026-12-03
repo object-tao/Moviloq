@@ -13,6 +13,7 @@ import { partnerOrigins, type PartnerKind } from "../shared/partner-domains";
 import { blankBooking } from "../shared/booking";
 import { resourceDialogHash } from "./ops-resource-dialog";
 import { resourceReviewHash } from "./ops-review-dialog";
+import { expireOrderAssignments, type OrderRow } from "./transport-order-store";
 
 const origin="https://admin.moviloq.com";
 const app=createAdminApp();
@@ -39,6 +40,141 @@ async function approve(id:string){await success(await upload(id));const doc=last
 function stringData(data:Record<string,unknown>){return Object.fromEntries(Object.entries(data).map(([key,val])=>[key,typeof val==="boolean"?val?"on":"":String(val)]));}
 async function price(base:number){const location=await success(await post("/ops/configs/create",{kind:"pricing",scope:"transporter",title:`Test pricing ${base}`,...stringData({...defaultPricing("transporter"),baseNet:base}),reason:"Create test pricing"}));return location.split("/")[3].split("?")[0];}
 describe("operations preparation",()=>{
+  it("takes a formal quote through publication, fleet dispatch and sequential private delivery proof",async()=>{
+    const now=Math.floor(Date.now()/1000);
+    const token=()=>crypto.randomUUID().replaceAll("-","").repeat(2);
+    function customerSession(id:string){
+      const raw=token();
+      ops.sqlite.prepare("INSERT INTO users(id,email) VALUES(?,?)").run(id,`${id}@example.test`);
+      ops.sqlite.prepare("INSERT INTO customer_credentials(user_id,password_hash) VALUES(?,?)").run(id,dummyPasswordHash);
+      ops.sqlite.prepare("INSERT INTO customer_sessions(token_hash,user_id,credential_version,expires_at) VALUES(?,?,1,?)").run(digest(raw),id,now+3600);
+      return raw;
+    }
+    const own=customerSession("order-customer"),alien=customerSession("unrelated-customer");
+    function customer(path:string,body?:unknown,raw=own) {
+      return publicApp.fetch(new Request("https://moviloq.com/api/account"+path,{
+        method:body?"POST":"GET",headers:{Origin:"https://moviloq.com",Cookie:`__Host-moviloq-customer=${raw}`,"Content-Type":"application/json"},
+        body:body?JSON.stringify(body):undefined,
+      }),{DB:ops.db,ENVIRONMENT:"production"});
+    }
+    async function partnerSession(id:string,kind:PartnerKind){
+      const raw=token(),csrf=token(),origin=partnerOrigins[kind];
+      ops.sqlite.prepare("INSERT INTO partner_accounts(resource_id,kind,email,password_hash) VALUES(?,?,?,?)")
+        .run(id,kind,`${id}@example.test`,dummyPasswordHash);
+      ops.sqlite.prepare("INSERT INTO partner_sessions(token_hash,resource_id,credential_version,expires_at) VALUES(?,?,1,?)")
+        .run(digest(raw),id,now+3600);
+      return (path:string,input?:Record<string,string>|FormData)=>{
+        const body=input instanceof FormData ? input : input ? new URLSearchParams(input) : undefined;
+        body?.set("csrf",csrf);
+        return fetchPartner(new Request(origin+path,{method:body?"POST":"GET",headers:{
+          Origin:origin,Accept:body?"application/json":"text/html",
+          Cookie:`__Host-moviloq-${kind}-session=${raw}; __Host-moviloq-${kind}-csrf=${csrf}`,
+        },body}),{DB:ops.db,ENVIRONMENT:"production"});
+      };
+    }
+    for(const scope of ["fleet","driver","vehicle:transporter"]) await policy(scope);
+    const fleet=await create("fleet"),driver=await create("driver",{fleet_id:fleet}),vehicle=await create("vehicle",{fleet_id:fleet});
+    const independent=await create("driver"),individualVehicle=await create("vehicle");
+    for(const resource of [fleet,driver,vehicle,independent,individualVehicle]) await approve(resource);
+    await success(await post(`/ops/resource/${individualVehicle}/pair`,{version:version(individualVehicle),driver_id:independent,reason:"Verified independent vehicle assignment"}));
+    const fleetRequest=await partnerSession(fleet,"fleet");
+    const driverRequest=await partnerSession(driver,"driver");
+    const independentRequest=await partnerSession(independent,"driver");
+    const booking=blankBooking();
+    booking.pickup.city="Frankfurt am Main";
+    booking.cargo.description="Synthetic test crates";
+    booking.dropoffs=[{...booking.dropoffs[0],city:"Berlin"},{...booking.dropoffs[0],city:"Hamburg"}];
+    const submitted=await customer("/requests",{booking,key:crypto.randomUUID()});
+    expect(submitted.status,await submitted.clone().text()).toBe(201);
+    const {request:{id:requestId}}=await submitted.json() as {request:{id:string}};
+    const utc=(hours:number)=>new Date(Date.now()+hours*3600000).toISOString().slice(0,16);
+    const fields={amount:"398.50",currency:"USD",shipment:"ltl",terms:"Door-to-door transport",quote_expiry:utc(1),
+      window_start:utc(2),window_end:utc(26),version:"0",address0:"Private Street 61",address1:"End Street 19",address2:"Warehouse 4",
+      contact0:"Pickup Name",contact1:"Recipient One",contact2:"Recipient Two",phone0:"12345",phone1:"23456",phone2:"34567"};
+    signIn("reviewer");
+    expect((await post(`/ops/order-quotes/${requestId}`,fields)).status).toBe(403);
+    signIn("owner");
+    const path=await success(await post(`/ops/order-quotes/${requestId}`,fields));
+    const id=path.split("/").at(-1)!;
+    const order=()=>ops.sqlite.prepare("SELECT * FROM transport_orders WHERE id=?").get(id) as OrderRow;
+    const v=()=>String(order().version);
+    const detail=`/orders/${id}`, actions=detail+"/actions/";
+    expect(order()).toMatchObject({status:"quoted",amount_minor:39850,currency:"USD"});
+    expect((await customer(detail,undefined,alien)).status).toBe(404);
+    expect((await fleetRequest(detail)).status).toBe(404);
+    expect((await post(path+"/actions",{action:"publish",reason:"Unconfirmed publication",version:v()})).status).toBe(409);
+    expect((await customer(detail+"/confirm",{version:order().version})).status).toBe(204);
+    expect((await customer(`/requests/${requestId}/actions`,{action:"withdraw",version:2})).status).toBe(409);
+    await success(await post(path+"/actions",{action:"publish",reason:"Customer confirmed",version:v()}));
+    const published=await fleetRequest(detail);
+    expect(published.status,await published.clone().text()).toBe(200);
+    expect(await published.text()).not.toContain("Private Street 61");
+    expect((await independentRequest(detail)).status).toBe(200);
+    expect((await driverRequest("/order-pool")).status).toBe(403);
+    expect((await fleetRequest(actions+"accept",{version:v()})).status).toBe(200);
+    expect((await independentRequest(actions+"accept",{version:v(),pair:`${independent}:${individualVehicle}`})).status).toBe(404);
+    expect(await(await fleetRequest(detail)).text()).toContain("Private Street 61");
+    expect((await fleetRequest(actions+"assign",{version:v(),pair:`${independent}:${individualVehicle}`})).status).toBe(409);
+    expect((await fleetRequest(actions+"assign",{version:v(),pair:`${driver}:${vehicle}`})).status).toBe(200);
+    expect(await(await driverRequest(detail)).text()).not.toContain("Private Street 61");
+    expect((await driverRequest(actions+"decline",{version:v(),note:"Unavailable for this assignment"})).status).toBe(200);
+    expect(order()).toMatchObject({status:"awaiting_dispatch",driver_id:null});
+    expect((await fleetRequest(actions+"assign",{version:v(),pair:`${driver}:${vehicle}`})).status).toBe(200);
+    ops.sqlite.prepare("UPDATE transport_orders SET assignment_expires_at='2000-01-01T00:00:00.000Z' WHERE id=?").run(id);
+    expect((await driverRequest(actions+"approve_assignment",{version:v()})).status).toBe(409);
+    await expireOrderAssignments(ops.db,revision);
+    expect(order()).toMatchObject({status:"awaiting_dispatch",driver_id:null});
+    expect((await fleetRequest(actions+"assign",{version:v(),pair:`${driver}:${vehicle}`})).status).toBe(200);
+    for(const action of ["approve_assignment","arrive","pickup"]){
+      const next=await driverRequest(actions+action,{version:v()});
+      expect(next.status,await next.clone().text()).toBe(200);
+    }
+    const competingRequest=await customer("/requests",{booking,key:crypto.randomUUID()});
+    const competition=(await competingRequest.json() as {request:{id:string}}).request.id;
+    const competingPath=await success(await post(`/ops/order-quotes/${competition}`,fields));
+    const competingOrder=`/orders/${competingPath.split("/").at(-1)}`;
+    expect((await customer(competingOrder+"/confirm",{version:1})).status).toBe(204);
+    await success(await post(competingPath+"/actions",{action:"publish",reason:"Customer confirmed",version:"2"}));
+    expect((await fleetRequest(competingOrder)).status).toBe(404);
+    expect((await fleetRequest(competingOrder+"/actions/accept",{version:"3"})).status).toBe(409);
+    expect((await independentRequest(competingOrder+"/actions/accept",{version:"3",pair:`${independent}:${individualVehicle}`})).status).toBe(200);
+    expect((await independentRequest(competingOrder+"/actions/arrive",{version:"4"})).status).toBe(200);
+    expect((await independentRequest(competingOrder+"/actions/pickup",{version:"5"})).status).toBe(200);
+    expect((await independentRequest(competingOrder+"/actions/sign",{version:"6",recipient:"Independent recipient",note:""})).status).toBe(200);
+    expect((await independentRequest(competingOrder+"/actions/sign",{version:"7",recipient:"Independent recipient two",note:""})).status).toBe(200);
+    expect((await driverRequest(actions+"issue",{version:v(),note:"Gate delay"})).status).toBe(200);
+    expect((await driverRequest(actions+"sign",{version:v(),recipient:"Recipient One",note:""})).status).toBe(409);
+    await success(await post(path+"/actions",{action:"resolve",reason:"Gate reopened",version:v()}));
+    const proof=new FormData();
+    proof.set("version",v());proof.set("recipient","Recipient One");proof.set("note","All cartons received");
+    proof.set("file",new File(["%PDF-1.4\nsynthetic proof"],"proof.pdf",{type:"application/pdf"}));
+    expect((await driverRequest(actions+"sign",proof)).status).toBe(200);
+    expect(order()).toMatchObject({status:"in_transit",next_stop:2});
+    expect((await driverRequest(actions+"sign",{version:v(),recipient:"Recipient Two",note:""})).status).toBe(200);
+    expect(order()).toMatchObject({status:"delivered",next_stop:3});
+    const read=await customer(detail);
+    const {order:{proofs:[{id:receipt}]}}=await read.json() as {order:{proofs:{id:string}[]}};
+    const filePath=detail+"/proofs/"+receipt;
+    expect(await(await customer(filePath)).text()).toContain("synthetic proof");
+    expect((await customer(filePath,undefined,alien)).status).toBe(404);
+    expect((await independentRequest(filePath)).status).toBe(404);
+    const hazardous=await customer("/requests",{booking:{...booking,cargo:{...booking.cargo,hazardous:true}},key:crypto.randomUUID()});
+    const hazardRequest=(await hazardous.json() as {request:{id:string}}).request.id;
+    const hazardPath=await success(await post(`/ops/order-quotes/${hazardRequest}`,fields));
+    const hazardOrder=`/orders/${hazardPath.split("/").at(-1)}`;
+    expect((await customer(hazardOrder+"/confirm",{version:1})).status).toBe(204);
+    const hazardPublish={action:"publish",reason:"Reviewed shipment requirements",version:"2"};
+    expect((await post(hazardPath+"/actions",hazardPublish)).status).toBe(422);
+    await success(await post(hazardPath+"/actions",{...hazardPublish,target_fleet:fleet,hazard_reviewed:"on"}));
+    expect((await fleetRequest(hazardOrder)).status).toBe(200);
+    expect((await independentRequest(hazardOrder)).status).toBe(404);
+    const withdrawal=await customer("/requests",{booking,key:crypto.randomUUID()});
+    const withdrawId=(await withdrawal.json() as {request:{id:string}}).request.id;
+    const withdrawPath=await success(await post(`/ops/order-quotes/${withdrawId}`,fields));
+    expect((await customer(`/requests/${withdrawId}/actions`,{action:"withdraw",version:2})).status).toBe(204);
+    const withdrawn=await customer(`/orders/${withdrawPath.split("/").at(-1)}`);
+    expect((await withdrawn.json() as {order:OrderRow}).order.status).toBe("cancelled");
+  });
   it("activates scoped partner access, records fleet changes, and revokes sessions on reissue",async()=>{
     const fleet=await create("fleet",{name:"Fleet Portal A"});
     const otherFleet=await create("fleet",{name:"Fleet Portal B"});
@@ -389,7 +525,7 @@ describe("operations preparation",()=>{
     const sections=second.match(/<section class="panel">[\s\S]*?<\/section>/g)!;
     expect(sections[0].match(/<tr>/g)).toHaveLength(2);expect(sections[1].match(/<tr>/g)).toHaveLength(26);
   });
-  it("renders real empty metrics and keeps transactions closed",async()=>{const response=await request("/");expect(response.status).toBe(200);const html=await response.text();expect(html).toContain("今天的运营工作台");expect(html).toContain("正式接单与收款未开放");expect(html).not.toContain("安全访问已建立");const data=await(await request("/api/admin/overview")).json();expect(data).toMatchObject({resources:[],pendingDocuments:0,liveOrdersEnabled:false,paymentsEnabled:false});expect((await request("/api/admin/orders")).status).toBe(403);expect((await request("/api/admin/payments")).status).toBe(403);});
+  it("renders real empty metrics and reports order availability",async()=>{const response=await request("/");expect(response.status).toBe(200);const html=await response.text();expect(html).toContain("今天的运营工作台");expect(html).toContain("订单管理");expect(html).not.toContain("安全访问已建立");const data=await(await request("/api/admin/overview")).json();expect(data).toMatchObject({resources:[],pendingDocuments:0,liveOrdersEnabled:true,paymentsEnabled:false});expect((await request("/api/admin/orders")).status).toBe(403);expect((await request("/api/admin/payments")).status).toBe(403);});
   it("persists authorized preparation records without creating user identities",async()=>{const id=await create();expect(row(id).status).toBe("draft");expect(ops.sqlite.prepare("SELECT count(*) n FROM users").get()?.n).toBe(0);expect(ops.sqlite.prepare("SELECT count(*) n FROM ops_events WHERE resource_id=?").get(id)?.n).toBe(1);expect(await(await request(`/ops/resource/${id}`)).text()).toContain("Example Test GmbH");});
   it("searches safely and escapes stored markup",async()=>{const id=await create("fleet",{name:'<script>alert("x")</script>'});const html=await(await request(`/ops/resource/${id}`)).text();expect(html).not.toContain('<script>alert("x")</script>');expect(html).toContain("&lt;script&gt;");expect((await request("/ops/resources/fleet?q=%27%20OR%201%3D1--")).status).toBe(200);});
   it("blocks anonymous and cross-origin business mutations",async()=>{await csrf();const res=await post("/ops/resources/fleet/create",{...common,name:"Blocked",legalName:"Blocked"},"https://moviloq.com");expect(res.status).toBe(403);expect(ops.sqlite.prepare("SELECT count(*) n FROM ops_resources").get()?.n).toBe(0);jar.clear();expect((await request("/ops/resources/fleet")).status).toBe(303);expect((await request("/api/admin/overview")).status).toBe(401);});

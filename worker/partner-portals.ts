@@ -16,8 +16,9 @@ import { checkVersion, getResource, guard, mutate, OpsError, publicError, review
 import { badge, errors, h, hidden, label, link, pagination, panel, t, table } from "./ops-view";
 import { canSubmitResource, documentPanel, documentTitle, membershipTitle, memberTitle, pairingForm, partnerCss, partnerFields, partnerForm, partnerPage, profileDetails, profileForm, resourceTitle, signInForm, uploadForm, type PartnerView } from "./partner-view";
 import { dialogLink, partnerDialogHash } from "./partner-dialog";
+import { partnerOrderRoutes } from "./partner-orders";
 
-type PartnerEnv = { Bindings: DraftBindings; Variables: { v: PartnerView; body: OpsBody; rev: number; account: { id: string; email: string }; self: ResourceRow } };
+export type PartnerEnv = { Bindings: DraftBindings; Variables: { v: PartnerView; body: OpsBody; rev: number; account: { id: string; email: string }; self: ResourceRow } };
 type Portal = Context<PartnerEnv>;
 const db = (c: Portal) => c.env.DB!;
 const value = (c: Portal, name: string) => {
@@ -68,7 +69,7 @@ export function partnerPortal(kind: PartnerKind, root: "" | `/${PartnerKind}`) {
       const contentType = c.req.header("Content-Type") ?? "";
       if (!contentType.startsWith("application/x-www-form-urlencoded") && !contentType.startsWith("multipart/form-data")) throw new OpsError("INVALID_INPUT");
       const limiter = bodyLimit({
-        maxSize: c.req.path.endsWith("/documents") ? 540000 : 16384,
+        maxSize: /\/(documents|actions\/sign)$/.test(c.req.path) ? 540000 : 16384,
         onError: () => { throw new OpsError("DOCUMENT_INVALID",413); },
       });
       return limiter(c, async () => {
@@ -126,9 +127,12 @@ export function partnerPortal(kind: PartnerKind, root: "" | `/${PartnerKind}`) {
     if (!account) return wantsJson(c) ? c.json({ error:"AUTHENTICATION_REQUIRED",
       message:t(c.get("v"),["登录已过期。请重新登录后继续。","Sign-in expired. Sign in again to continue."]) },401) : c.redirect(`${root}/login`,303);
     c.set("account",account);
-    c.set("self",await getResource(db(c),account.id));
+    const self=await getResource(db(c),account.id);
+    c.set("self",self);
+    c.set("v",{...c.get("v"),fleetMember:kind==="driver" && !!self.fleet_id});
     return next();
   });
+  routes.route("/",partnerOrderRoutes(kind,root));
 
   async function scopedRecord(c: Portal, id?: string) {
     const self = c.get("self");
